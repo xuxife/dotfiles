@@ -43,3 +43,27 @@ Flags: `--parent N` (required), `--title T` (required), one of
 `--project P`, `--area A`, `--iter I`, `--org ORG`, `--dry-run`. Prints the new
 work item `id` and URL. Defaults live in `ADO_DEFAULTS` at the top of
 `~/.local/bin/amcp` — edit there, not at call sites. Backups: `~/.local/bin/amcp.bak.*`.
+
+`amcp doc` reads/summarizes an M365 document (Word/SharePoint/OneDrive,
+**including files shared to me via a `:w:/p/…` link**) using `m365-copilot`
+semantic retrieval. Use this to read a doc someone dropped in a Teams chat —
+don't hand-roll `graph`/`sharepoint`/`onedrive` calls for shared docs.
+
+```sh
+amcp doc "Summarize the Word doc 'E2E DALEC Image Pulls via Shared Kubelet-Identity Group' by Dane Keahi"
+amcp doc "<question>" --web              # allow web-search grounding
+amcp doc "<question>" --timeout 200      # override the 290s default
+```
+
+It encodes two non-obvious things that otherwise waste a round-trip each time:
+- **Long timeout (default 290s).** `m365-copilot` is slow; a plain
+  `amcp call m365-copilot copilot_chat …` hits amcp's ~40–60s cap and returns
+  `timeout/no-response`. The recipe bumps `run_one(..., timeout=290)`.
+- **Answer is nested, not in `reply`.** `copilot_chat`'s top-level `reply` is
+  usually empty; the real text is `rawResponse` (a JSON string) →
+  `messages[-1].text` (message[0] just echoes the prompt). The recipe digs it out.
+
+Paths that **fail** for a shared doc (don't retry them): `sharepoint` /
+`onedrive` `getFileOrFolderMetadataByUrl` on a `:w:/p/` share link errors out,
+and the `graph` server's `/shares/{id}/driveItem` returns **403** (its token
+lacks Files/Sites scopes). `m365-copilot` (i.e. `amcp doc`) is the working route.
