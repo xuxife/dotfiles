@@ -14,16 +14,10 @@ Recipes (deterministic, encode the correct fields/format so no schema trial-and-
     Creates a child work item under N (add_child), then sets AssignedTo +
     ReproSteps (which add_child cannot set). Defaults baked in below.
 
-  amcp doc "<question about a doc/email/file>" [--web] [--timeout S]
-    Read/summarize an M365 doc (Word/SharePoint/OneDrive, incl. shared links)
-    via m365-copilot semantic retrieval. Encodes what actually works:
-      * m365-copilot needs a LONG timeout (default 290s) -- the plain
-        `amcp call` 40-60s cap times out.
-      * The real answer is NOT in the top-level `reply` (often empty); it is
-        nested in rawResponse -> messages[-1].text. This recipe digs it out.
-    Beats the paths that FAIL for shared docs: sharepoint/onedrive
-    getFileOrFolderMetadataByUrl on a `:w:/p/` share link errors, and the
-    `graph` server's /shares API returns 403 (no Files scope).
+To read a Word doc, there is no recipe -- just call the `word` server directly:
+  amcp call word GetDocumentContent '{"url":"<SharePoint/OneDrive sharing URL>"}'
+  -> returns real plain-text content + comments + driveId/documentId, read-only,
+     no copy left behind. Use this instead of m365-copilot for a known doc.
 """
 import sys, json, subprocess, threading, time
 
@@ -204,65 +198,15 @@ def ado_bug(argv):
     print(json.dumps(result, indent=2))
 
 
-def doc_read(argv):
-    f = parse_flags(argv)
-    # question = all non-flag tokens joined (positional), or --q
-    positional = []
-    i = 0
-    while i < len(argv):
-        tok = argv[i]
-        if tok.startswith("--"):
-            # skip flag and its value (unless boolean)
-            key = tok[2:]
-            if "=" in key:
-                i += 1
-                continue
-            nxt = argv[i + 1] if i + 1 < len(argv) else None
-            i += 1 if (nxt is None or nxt.startswith("--")) else 2
-        else:
-            positional.append(tok)
-            i += 1
-    question = f.get("q") if (f.get("q") and f["q"] is not True) else " ".join(positional)
-    if not question:
-        print('usage: amcp doc "<question about a doc/email/file>" [--web] [--timeout S]',
-              file=sys.stderr)
-        sys.exit(2)
-    timeout = int(f["timeout"]) if (f.get("timeout") and f["timeout"] is not True) else 290
-    args = {"message": question, "enableWebSearch": bool(f.get("web"))}
-
-    inner = _mcp_text(run_one("m365-copilot", [], "copilot_chat", args, timeout=timeout))
-    if not isinstance(inner, dict):
-        print(inner if isinstance(inner, str) else json.dumps(inner)); return
-
-    reply = (inner.get("reply") or "").strip()
-    if not reply:
-        # Real content is nested: rawResponse (JSON string) -> messages[-1].text.
-        raw = inner.get("rawResponse")
-        try:
-            msgs = json.loads(raw).get("messages", [])
-            texts = [m.get("text", "") for m in msgs if m.get("text")]
-            # messages[0] echoes the prompt; the assistant answer is the last.
-            reply = texts[-1] if texts else ""
-        except Exception:
-            reply = ""
-    if reply:
-        print(reply)
-    else:
-        print(json.dumps({"error": "no reply extracted", "raw": inner}, indent=2))
-
-
 def main():
     a = sys.argv[1:]
     if not a:
         print("usage: amcp tools <name> [-- args] | amcp call <name> <tool> <json> [-- args] "
-              "| amcp ado-bug --parent N --title T ... | amcp doc \"<question>\" [--web]", file=sys.stderr)
+              "| amcp ado-bug --parent N --title T ...", file=sys.stderr)
         sys.exit(2)
 
     if a[0] == "ado-bug":
         return ado_bug(a[1:])
-
-    if a[0] == "doc":
-        return doc_read(a[1:])
 
     if len(a) < 2:
         print("usage: amcp tools <name> [-- args] | amcp call <name> <tool> <json> [-- args]",

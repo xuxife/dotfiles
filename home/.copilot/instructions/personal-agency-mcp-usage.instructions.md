@@ -44,26 +44,28 @@ Flags: `--parent N` (required), `--title T` (required), one of
 work item `id` and URL. Defaults live in `ADO_DEFAULTS` at the top of
 `~/.local/bin/amcp` — edit there, not at call sites. Backups: `~/.local/bin/amcp.bak.*`.
 
-`amcp doc` reads/summarizes an M365 document (Word/SharePoint/OneDrive,
-**including files shared to me via a `:w:/p/…` link**) using `m365-copilot`
-semantic retrieval. Use this to read a doc someone dropped in a Teams chat —
-don't hand-roll `graph`/`sharepoint`/`onedrive` calls for shared docs.
+## Reading a Word doc — use the `word` server (no recipe needed)
+
+To read a Word doc (Word/SharePoint/OneDrive, **including a `:w:/p/…` link
+someone shared in a Teams chat**), call the `word` server directly:
 
 ```sh
-amcp doc "Summarize the Word doc 'E2E DALEC Image Pulls via Shared Kubelet-Identity Group' by Dane Keahi"
-amcp doc "<question>" --web              # allow web-search grounding
-amcp doc "<question>" --timeout 200      # override the 290s default
+amcp call word GetDocumentContent '{"url":"<SharePoint/OneDrive sharing URL>"}'
 ```
 
-It encodes two non-obvious things that otherwise waste a round-trip each time:
-- **Long timeout (default 290s).** `m365-copilot` is slow; a plain
-  `amcp call m365-copilot copilot_chat …` hits amcp's ~40–60s cap and returns
-  `timeout/no-response`. The recipe bumps `run_one(..., timeout=290)`.
-- **Answer is nested, not in `reply`.** `copilot_chat`'s top-level `reply` is
-  usually empty; the real text is `rawResponse` (a JSON string) →
-  `messages[-1].text` (message[0] just echoes the prompt). The recipe digs it out.
+It returns the **real plain-text content** plus `comments`, `fileName`, `size`,
+`driveId`, `documentId`, `sensitivityLabel` — deterministic, **read-only, leaves
+no copy**. This is the right path; use it, not `m365-copilot`, for a known doc.
 
-Paths that **fail** for a shared doc (don't retry them): `sharepoint` /
-`onedrive` `getFileOrFolderMetadataByUrl` on a `:w:/p/` share link errors out,
-and the `graph` server's `/shares/{id}/driveItem` returns **403** (its token
-lacks Files/Sites scopes). `m365-copilot` (i.e. `amcp doc`) is the working route.
+Don't waste calls on these — they **don't** work for reading a shared doc:
+- `m365-copilot` → only a slow (needs ~290s), non-deterministic LLM *summary*,
+  and the text is buried in `rawResponse → messages[-1].text` (top-level `reply`
+  is empty). Only use it for cross-doc semantic *questions*, never to read a
+  known file.
+- `sharepoint`/`onedrive` `getFileOrFolderMetadataByUrl` (param is
+  `fileOrFolderUrl`, not `url`) → returns **metadata only** (id/size/driveId/
+  webUrl), no body. Its `@content.downloadUrlNoAuth` **401s** with plain curl.
+- `graph` server `/shares/{id}/driveItem` (or `/drives/.../content`) → **403**,
+  its token lacks Files/Sites scope.
+- `sharepoint uploadFileFromUrl` (copy into my drive then read) → **400**, and
+  even if it worked it would **leave a copy** in my OneDrive. Never use it.
