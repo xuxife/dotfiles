@@ -145,6 +145,7 @@ def ado_bug(argv):
 
     extra = ["--org", org]
 
+    is_bug = (wtype == "Bug")
     create_args = {
         "action": "add_child",
         "project": project,
@@ -152,7 +153,10 @@ def ado_bug(argv):
         "parentId": parent,
         "items": [{
             "title": title,
-            "description": html,
+            # For a Bug the body belongs in ReproSteps (set via the follow-up
+            # update); putting it in Description too would duplicate it on the
+            # form. For Task/PBI/etc. the body lives in Description here.
+            "description": ("" if is_bug else html),
             "format": "Html",
             "areaPath": area,
             "iterationPath": iterp,
@@ -166,10 +170,10 @@ def ado_bug(argv):
         "updates": (
             ([{"op": "Replace", "path": "/fields/System.AssignedTo", "value": f["assign"]}]
              if f.get("assign") and f["assign"] is not True else [])
-            # Bug's primary field is ReproSteps (add_child only set System.Description);
-            # Task/PBI/etc. have no ReproSteps, and add_child already set their Description.
+            # Bug's primary body field is ReproSteps (kept out of add_child above
+            # to avoid duplicating into System.Description).
             + ([{"op": "Replace", "path": "/fields/Microsoft.VSTS.TCM.ReproSteps",
-                 "value": html, "format": "Html"}] if html and wtype == "Bug" else [])
+                 "value": html, "format": "Html"}] if html and is_bug else [])
         ),
     }
 
