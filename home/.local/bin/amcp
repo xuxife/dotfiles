@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""On-demand agency MCP caller. Spawns `agency mcp <name>`, does the MCP
+handshake over stdio, runs one tools/list or tools/call, prints JSON, exits.
+Tokens come from the azureauth cache (silent). Keeps zero MCP context in chat.
+
+Usage:
+  amcp tools <name> [-- mcp-args...]
+  amcp call  <name> <tool> '<json-args>' [-- mcp-args...]
+
+Recipes (deterministic, encode the correct fields/format so no schema trial-and-error):
+  amcp ado-bug --parent N --title T [--html-file F | --html H | --html-stdin]
+               [--assign UPN] [--type Bug] [--project P] [--area A] [--iter I]
+               [--org ORG] [--dry-run]
+    Creates a child work item under N (add_child), then sets AssignedTo +
+    ReproSteps (which add_child cannot set). Defaults baked in below.
+"""
+import sys, json, subprocess, threading, time
+
+# --- personal ADO defaults (edit here, not at every call site) ---
+ADO_DEFAULTS = {
+    "project": "CloudNativeCompute",
+    "type":    "Bug",
+    "area":    r"CloudNativeCompute\AKS\Dev Infra",
+    "iter":    r"CloudNativeCompute\AKS\Rb\MMM\CY26C4",
+    "org":     "msazure",
+}
+
+
+def run_one(name, extra, tool, args, timeout=60):
+    """Spawn agency mcp <name>, handshake, run a single tools/call or tools/list, return the result dict."""
+    if tool is None:
+        req2 = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+    else:
+        req2 = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": tool, "arguments": args}}
+    p = subprocess.Popen(["agency", "mcp", name, *extra], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    results = {}
+
+    def reader():
+        for line in p.stdout:
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                m = json.loads(line)
+            except Exception:
+                continue
+            if m.get("id") in (1, 2):
+                results[m["id"]] = m
+    threading.Thread(target=reader, daemon=True).start()
+
+    def send(o):
+        p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
+    send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+          "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                     "clientInfo": {"name": "amcp", "version": "1"}}})
+    for _ in range(120):
+        if 1 in results:
+            break
+        time.sleep(0.25)
+    send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    send(req2)
+    for _ in range(int(timeout / 0.25)):
+        if 2 in results:
+            break
+        time.sleep(0.25)
+    p.terminate()
+    out = results.get(2)
+    if not out:
+        return {"error": "timeout/no-response"}
+    return out.get("result", out)
+
+
+def _mcp_text(result):
+    """Pull the first text payload out of an MCP tool result, parsed as JSON if possible."""
+    try:
+        t = result["content"][0]["text"]
+    except Exception:
+        return result
+    try:
+        return json.loads(t)
+    except Exception:
+        return t
+
+
+def parse_flags(argv):
+    """--k v / --k=v / --flag(bool) -> dict. Bool flags: any --k with no following value or next token is --."""
+    out = {}
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok.startswith("--"):
+            key = tok[2:]
+            if "=" in key:
+                k, v = key.split("=", 1)
+                out[k] = v
+                i += 1
+                continue
+            nxt = argv[i + 1] if i + 1 < len(argv) else None
+            if nxt is None or nxt.startswith("--"):
+                out[key] = True
+                i += 1
+            else:
+                out[key] = nxt
+                i += 2
+        else:
+            i += 1
+    return out
+
+
+def ado_bug(argv):
+    f = parse_flags(argv)
+    if "parent" not in f or "title" not in f:
+        print("usage: amcp ado-bug --parent N --title T [--html-file F|--html H|--html-stdin] "
+              "[--assign UPN] [--type Bug] [--project P] [--area A] [--iter I] [--org ORG] [--dry-run]",
+              file=sys.stderr)
+        sys.exit(2)
+    project = f.get("project", ADO_DEFAULTS["project"])
+    wtype   = f.get("type",    ADO_DEFAULTS["type"])
+    area    = f.get("area",    ADO_DEFAULTS["area"])
+    iterp   = f.get("iter",    ADO_DEFAULTS["iter"])
+    org     = f.get("org",     ADO_DEFAULTS["org"])
+    parent  = int(f["parent"])
+    title   = f["title"]
+
+    html = ""
+    if f.get("html-stdin"):
+        html = sys.stdin.read()
+    elif "html-file" in f and f["html-file"] is not True:
+        html = open(f["html-file"]).read()
+    elif "html" in f and f["html"] is not True:
+        html = f["html"]
+
+    extra = ["--org", org]
+
+    create_args = {
+        "action": "add_child",
+        "project": project,
+        "workItemType": wtype,
+        "parentId": parent,
+        "items": [{
+            "title": title,
+            "description": html,
+            "format": "Html",
+            "areaPath": area,
+            "iterationPath": iterp,
+        }],
+    }
+    # second call is templated after we learn the new id
+    update_tpl = {
+        "action": "update",
+        "project": project,
+        "id": "<CHILD_ID>",
+        "updates": (
+            ([{"op": "Replace", "path": "/fields/System.AssignedTo", "value": f["assign"]}]
+             if f.get("assign") and f["assign"] is not True else [])
+            # Bug's primary field is ReproSteps (add_child only set System.Description);
+            # Task/PBI/etc. have no ReproSteps, and add_child already set their Description.
+            + ([{"op": "Replace", "path": "/fields/Microsoft.VSTS.TCM.ReproSteps",
+                 "value": html, "format": "Html"}] if html and wtype == "Bug" else [])
+        ),
+    }
+
+    if f.get("dry-run"):
+        print(json.dumps({
+            "extra": extra,
+            "call_1_add_child": {"tool": "wit_work_item_write", "args": create_args},
+            "call_2_update":    {"tool": "wit_work_item_write", "args": update_tpl},
+        }, indent=2))
+        return
+
+    r1 = _mcp_text(run_one("ado", extra, "wit_work_item_write", create_args))
+    child_id = None
+    if isinstance(r1, list) and r1 and isinstance(r1[0], dict):
+        child_id = r1[0].get("id")
+    if not child_id:
+        print(json.dumps({"error": "create failed", "response": r1}, indent=2))
+        sys.exit(1)
+
+    result = {"id": child_id,
+              "url": f"https://{org}.visualstudio.com/{project}/_workitems/edit/{child_id}",
+              "parent": parent}
+
+    if update_tpl["updates"]:
+        upd = dict(update_tpl); upd["id"] = child_id
+        r2 = _mcp_text(run_one("ado", extra, "wit_work_item_write", upd))
+        result["update_applied"] = [u["path"].split("/")[-1] for u in upd["updates"]]
+    print(json.dumps(result, indent=2))
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        print("usage: amcp tools <name> [-- args] | amcp call <name> <tool> <json> [-- args] "
+              "| amcp ado-bug --parent N --title T ...", file=sys.stderr)
+        sys.exit(2)
+
+    if a[0] == "ado-bug":
+        return ado_bug(a[1:])
+
+    if len(a) < 2:
+        print("usage: amcp tools <name> [-- args] | amcp call <name> <tool> <json> [-- args]",
+              file=sys.stderr)
+        sys.exit(2)
+    mode, name = a[0], a[1]
+    rest = a[2:]
+    extra = []
+    if "--" in rest:
+        i = rest.index("--"); extra = rest[i + 1:]; rest = rest[:i]
+    if mode == "call":
+        tool = rest[0]
+        args = json.loads(rest[1]) if len(rest) > 1 and rest[1] else {}
+    else:
+        tool, args = None, {}
+    out = run_one(name, extra, tool, args)
+    if isinstance(out, dict) and out.get("error") == "timeout/no-response":
+        print(json.dumps(out)); sys.exit(1)
+    print(json.dumps(out, indent=2))
+
+
+if __name__ == "__main__":
+    main()
