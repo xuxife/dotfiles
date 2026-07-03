@@ -43,29 +43,3 @@ Flags: `--parent N` (required), `--title T` (required), one of
 `--project P`, `--area A`, `--iter I`, `--org ORG`, `--dry-run`. Prints the new
 work item `id` and URL. Defaults live in `ADO_DEFAULTS` at the top of
 `~/.local/bin/amcp` — edit there, not at call sites. Backups: `~/.local/bin/amcp.bak.*`.
-
-## Reading a Word doc — use the `word` server (no recipe needed)
-
-To read a Word doc (Word/SharePoint/OneDrive, **including a `:w:/p/…` link
-someone shared in a Teams chat**), call the `word` server directly:
-
-```sh
-amcp call word GetDocumentContent '{"url":"<SharePoint/OneDrive sharing URL>"}'
-```
-
-It returns the **real plain-text content** plus `comments`, `fileName`, `size`,
-`driveId`, `documentId`, `sensitivityLabel` — deterministic, **read-only, leaves
-no copy**. This is the right path; use it, not `m365-copilot`, for a known doc.
-
-Don't waste calls on these — they **don't** work for reading a shared doc:
-- `m365-copilot` → only a slow (needs ~290s), non-deterministic LLM *summary*,
-  and the text is buried in `rawResponse → messages[-1].text` (top-level `reply`
-  is empty). Only use it for cross-doc semantic *questions*, never to read a
-  known file.
-- `sharepoint`/`onedrive` `getFileOrFolderMetadataByUrl` (param is
-  `fileOrFolderUrl`, not `url`) → returns **metadata only** (id/size/driveId/
-  webUrl), no body. Its `@content.downloadUrlNoAuth` **401s** with plain curl.
-- `graph` server `/shares/{id}/driveItem` (or `/drives/.../content`) → **403**,
-  its token lacks Files/Sites scope.
-- `sharepoint uploadFileFromUrl` (copy into my drive then read) → **400**, and
-  even if it worked it would **leave a copy** in my OneDrive. Never use it.

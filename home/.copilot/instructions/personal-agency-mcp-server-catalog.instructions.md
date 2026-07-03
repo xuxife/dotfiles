@@ -33,7 +33,7 @@ respond; the 3 marked ⚠ need extra access grants (token rejected).
 | `m365-user` | 5 | User/manager/team/reportees via Graph |
 | `mrc` | 4 | Microsoft Release Communications (M365/Azure roadmap) |
 | `perf-pas` | 4 | Performance Analyzer Service (cross-MS perf) |
-| `word` | 4 | M365 Word — `GetDocumentContent` reads a doc's real text+comments from a sharing URL (see *Agency MCP usage*) |
+| `word` | 4 | M365 Word |
 | `es-chat` | 3 | ES Chat |
 | `graph` | 3 | Microsoft Graph (Enterprise) |
 | `msft-learn` | 3 | Microsoft Learn docs |
