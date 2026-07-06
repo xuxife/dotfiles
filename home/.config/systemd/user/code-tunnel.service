@@ -4,6 +4,7 @@ After=network.target
 
 [Service]
 Type=simple
+Environment=PATH=/home/linuxbrew/.linuxbrew/bin:/home/linuxbrew/.linuxbrew/sbin:/home/linuxbrew/.linuxbrew/opt/mise/bin:/home/xingfeixu/.cdp/cdecli:/home/xingfeixu/.local/bin:/home/xingfeixu/.config/agency/CurrentVersion:/home/xingfeixu/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin:/home/xingfeixu/.vscode-insiders/cli/servers/Insiders-3fbc14e67322245a87adf07c3da0c487e7715918/server/node_modules/@vscode/ripgrep-universal/bin/linux-x64
 ExecStart=/home/xingfeixu/.local/bin/code-insiders tunnel --accept-server-license-terms --name devbox
 Restart=always
 RestartSec=10
