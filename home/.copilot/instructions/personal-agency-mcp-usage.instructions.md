@@ -3,16 +3,24 @@
 Usage:
 
 ```sh
-amcp tools <server>                      # list a server's tools + schemas
+amcp tools <server>                      # compact one-liners: tool(req*, opt): desc
+amcp tools <server> --full               # full JSON incl. inputSchema (for writing call args)
 amcp call  <server> <tool> '<json-args>' # invoke one tool
 amcp tools <server> -- <extra-args>      # pass args through to `agency mcp`
 ```
 
+`amcp tools <server>` prints a compact, token-cheap summary — one line per tool
+as `tool_name(req1*, req2*, opt1, opt2): first line of description` (params
+marked `*` are required). This is ~5x smaller than the raw JSON, so it's the
+fast way to see what a server offers. When you actually need a tool's parameter
+types/enums to build `call` args, re-run with `--full` to get the JSON schemas.
+
 Examples:
 
 ```sh
-amcp tools kusto
-amcp tools ado -- --org msazure
+amcp tools kusto                         # compact overview of kusto's 13 tools
+amcp tools ado -- --org msazure          # compact; pass-through args go after --
+amcp tools ado --full -- --org msazure   # full schemas + pass-through
 amcp call icm get_incident '{"id":123456789}'
 ```
 

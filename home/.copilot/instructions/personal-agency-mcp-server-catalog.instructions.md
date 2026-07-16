@@ -1,8 +1,7 @@
 # Personal instructions: Agency MCP server catalog
 
-Available agency MCP servers (run `agency mcp` for the authoritative list).
-**Tool counts verified by `amcp tools <server>` on 2026-06-30** — all 33 below
-respond; the 3 marked ⚠ need extra access grants (token rejected).
+Available agency MCP servers (run `agency mcp` for the authoritative list; tool
+counts are approximate — use `amcp tools <server>`). ⚠ = needs an extra access grant.
 
 | Server | Tools | What it's for |
 |---|---|---|

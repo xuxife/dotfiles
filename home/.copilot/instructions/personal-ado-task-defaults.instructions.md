@@ -16,10 +16,10 @@ amcp ado-bug --type Task --parent <FEATURE_ID> --title "..." --html "<b>...</b>"
 ```
 
 Only drop to raw `amcp call ado wit_work_item_write` for cases the recipe
-doesn't cover (non-child items, batch updates, custom fields). ADO API gotchas
-to remember there: create-as-child = `action:add_child` with an `items` array
+doesn't cover (non-child items, batch updates, custom fields). Raw-call gotchas:
+create-as-child = `action:add_child` with an `items` array
 (title/description/format/areaPath/iterationPath), not `fields`; edits =
 `action:update` with JSON-Patch `updates` (`[{op,path:/fields/…,value,format}]`);
-`add_child` cannot set `AssignedTo`/`ReproSteps` (do a follow-up `update`); a
-Bug's body field is `Microsoft.VSTS.TCM.ReproSteps`, Tasks/PBIs use
-`System.Description`; `wit_work_item` get needs `id`, not `workItemId`.
+`add_child` can't set `AssignedTo`/`ReproSteps` (do a follow-up `update`); a Bug's
+body is `Microsoft.VSTS.TCM.ReproSteps`, Task/PBI use `System.Description`;
+`wit_work_item` get needs `id`, not `workItemId`.

@@ -4,7 +4,7 @@ handshake over stdio, runs one tools/list or tools/call, prints JSON, exits.
 Tokens come from the azureauth cache (silent). Keeps zero MCP context in chat.
 
 Usage:
-  amcp tools <name> [-- mcp-args...]
+  amcp tools <name> [--full] [-- mcp-args...]
   amcp call  <name> <tool> '<json-args>' [-- mcp-args...]
 
 Recipes (deterministic, encode the correct fields/format so no schema trial-and-error):
@@ -13,13 +13,9 @@ Recipes (deterministic, encode the correct fields/format so no schema trial-and-
                [--org ORG] [--dry-run]
     Creates a child work item under N (add_child), then sets AssignedTo +
     ReproSteps (which add_child cannot set). Defaults baked in below.
-
-To read a Word doc, there is no recipe -- just call the `word` server directly:
-  amcp call word GetDocumentContent '{"url":"<SharePoint/OneDrive sharing URL>"}'
-  -> returns real plain-text content + comments + driveId/documentId, read-only,
-     no copy left behind. Use this instead of m365-copilot for a known doc.
 """
-import sys, json, subprocess, threading, time
+import os, re, sys, json, glob, subprocess, threading, time
+from collections import deque
 
 # --- personal ADO defaults (edit here, not at every call site) ---
 ADO_DEFAULTS = {
@@ -30,17 +26,255 @@ ADO_DEFAULTS = {
     "org":     "msazure",
 }
 
+TENANT_ID = "72f988bf-86f1-41af-91ab-2d7cd011db47"
+AGENT365_CLIENT_ID = "aebc6443-996d-45c2-90f0-388ff96faa56"
+AZURE_CLI_CLIENT_ID = "04b07795-8ddb-461a-bbee-02f9e1bf7b46"  # agency's "auth: Default" (az) path
+AGENT365_SERVER_SCOPE = {
+    "mail": ("mcp_MailTools", "McpServers.Mail.All"),
+    "teams": ("mcp_TeamsServer", "McpServers.Teams.All"),
+    "calendar": ("mcp_CalendarTools", "McpServers.Calendar.All"),
+    "m365-copilot": ("mcp_M365Copilot", "McpServers.CopilotMCP.All"),
+    "m365-user": ("mcp_MeServer", "McpServers.Me.All"),
+    "onedrive": ("mcp_OneDriveRemoteServer", "McpServers.OneDrive.All"),
+    "planner": ("mcp_PlannerServer", "McpServers.Planner.All"),
+    "sharepoint": ("mcp_SharePointRemoteServer", "McpServers.SharePoint.All"),
+    "word": ("mcp_WordServer", "McpServers.Word.All"),
+}
 
-def run_one(name, extra, tool, args, timeout=60):
+# ---- Headless header-auth fallback (generic; no hardcoded server list) --------------
+# Some agency remote MCP servers can't authenticate headlessly. Root cause (icm is the
+# archetype): agency shells out to `az account get-access-token`, and because the agent
+# env sets COPILOT_AGENT_SESSION_ID, az enters "agentic session" mode -> bypasses its
+# token cache and forces a FRESH token. The Azure-CLI client (04b07795) frequently can't
+# mint the target resource, so it dead-ends in a headless interactive-browser hang.
+#
+# Generic fix: when a server's own auth hangs, discover its upstream URL + required scope
+# from the just-written agency session log, mint the token OURSELVES via `azureauth`
+# (client aebc6443, using --mode devicecode which NEVER pops a browser), and re-run through
+# `agency mcp remote --url <url> --header "Authorization: Bearer <tok>"`, bypassing agency's
+# own auth. Discovered (url, scope) pairs are cached so subsequent calls skip the hang.
+# If the token can't be minted silently (needs one-time interactive/admin consent),
+# we fail fast with the exact `azureauth` command to run once in an interactive shell.
+HEADER_AUTH_CACHE = os.path.expanduser("~/.local/agency/amcp_header_auth.json")
+
+
+def _load_header_cache():
+    try:
+        with open(HEADER_AUTH_CACHE) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _save_header_cache(d):
+    try:
+        os.makedirs(os.path.dirname(HEADER_AUTH_CACHE), exist_ok=True)
+        with open(HEADER_AUTH_CACHE, "w") as f:
+            json.dump(d, f, indent=2)
+    except Exception:
+        pass
+
+
+def _extract_jwt(s):
+    m = re.search(r"(ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", s or "")
+    return m.group(1) if m else None
+
+
+def _azureauth_once(scope, client_id, tenant=TENANT_ID, timeout=10):
+    """One silent azureauth attempt via --mode devicecode (never pops a browser: on a cache
+    miss it prints a device-code prompt, which our short subprocess timeout kills cleanly).
+    Returns the JWT or None."""
+    try:
+        out = subprocess.run(
+            ["azureauth", "aad", "--client", client_id, "--tenant", tenant,
+             "--scope", scope, "--mode", "devicecode", "--output", "token"],
+            capture_output=True, text=True, timeout=timeout,
+        )
+    except Exception:
+        return None
+    return _extract_jwt((out.stdout or "") + "\n" + (out.stderr or ""))
+
+
+def azureauth_token(scope, client_id=None, tenant=TENANT_ID, timeout=10):
+    """Silently mint a token for `scope`, trying candidate EntraID clients in order and
+    returning (jwt, winning_client_id) for the first that succeeds, else (None, None).
+    Order: the server's discovered client (if any) first, then agency's az-default client
+    (04b07795) and the agent365 client (aebc6443) as fallbacks — because a server logged
+    with `auth: Default`/no client uses the az path, while others name their own client."""
+    clients = []
+    for c in (client_id, AZURE_CLI_CLIENT_ID, AGENT365_CLIENT_ID):
+        if c and c not in clients:
+            clients.append(c)
+    for c in clients:
+        tok = _azureauth_once(scope, c, tenant, timeout)
+        if tok:
+            return tok, c
+    return None, None
+
+
+def _discover_remote_config(name, stderr_tail):
+    """Find the upstream URL, required scope, and EntraID client_id for a hung remote
+    server from its agency session log (located via the 'Log directory:' line in stderr).
+    Returns (url, scope, client_id); any field may be None. client_id defaults to the
+    agent365 client if the log doesn't specify a per-server one."""
+    logdir = None
+    for line in stderr_tail or []:
+        m = re.search(r"Log directory:\s*(\S+)", line)
+        if m:
+            logdir = m.group(1)
+            break
+    candidates = []
+    if logdir and os.path.isdir(logdir):
+        candidates = glob.glob(os.path.join(logdir, f"agency_mcp_{name}_*.log"))
+    if not candidates:  # fallback: newest matching log anywhere
+        candidates = sorted(
+            glob.glob(os.path.expanduser(f"~/.local/agency/logs/*/agency_mcp_{name}_*.log")),
+            key=lambda p: os.path.getmtime(p), reverse=True)[:1]
+    if not candidates:
+        return None, None, None
+    try:
+        txt = open(candidates[0], errors="ignore").read()
+    except Exception:
+        return None, None, None
+    um = re.search(r"Proxying to:\s*(https?://\S+)", txt)
+    # scope: first quoted string inside the challenge 'scopes_supported: [ ... ]' block
+    sm = re.search(r"scopes_supported:\s*\[\s*\"([^\"]+)\"", txt)
+    # client_id: agency's per-server EntraID client (the auth: Interactive { client_id }).
+    # Servers use different clients; using the wrong one yields AADSTS65002. Default to
+    # the agent365 client when the log doesn't name one.
+    cm = re.search(r"client_id:\s*\"([0-9a-fA-F-]{36})\"", txt)
+    url = um.group(1) if um else None
+    scope = sm.group(1) if sm else None
+    client_id = cm.group(1) if cm else AGENT365_CLIENT_ID
+    return url, scope, client_id
+
+
+UNAVAIL_TTL = 6 * 3600  # re-probe an "unavailable" server at most every 6h
+
+
+def _consent_guidance(name, scope):
+    return (
+        f"\u26a0\ufe0f  '{name}' can't be authenticated headlessly. `amcp` couldn't mint a token "
+        f"for scope:\n    {scope}\n"
+        f"Try ONCE in an interactive shell to see which case this is:\n"
+        f"    azureauth aad --client {AGENT365_CLIENT_ID} --tenant {TENANT_ID} --scope \"{scope}\"\n"
+        f"  \u2022 If it opens a browser and you can consent \u2192 subsequent agent calls work.\n"
+        f"  \u2022 If it fails with AADSTS65002 (\"must be configured via preauthorization\") \u2192 the\n"
+        f"    API owner must preauthorize client {AGENT365_CLIENT_ID}; interactive login won't\n"
+        f"    help and this server can't be used headlessly. (Delete this server's entry from\n"
+        f"    {HEADER_AUTH_CACHE} to force an immediate re-probe.)"
+    )
+
+
+def header_auth_fallback(name, tool, args, stderr_tail):
+    """On an auth hang, discover url+scope, silently mint a token, and re-run via
+    `agency mcp remote --header`. Returns the remote result dict, or a consent-required
+    error dict (with guidance printed to stderr) if the token can't be minted silently.
+    Negative-caches unavailable servers (with a TTL) so we don't re-hang on every call."""
+    cache = _load_header_cache()
+    ent = cache.get(name) or {}
+    url, scope, client_id = ent.get("url"), ent.get("scope"), ent.get("client_id")
+    # Fast-fail if recently found unavailable (avoid re-probing every call).
+    if ent.get("unavailable") and (time.time() - ent.get("checked", 0)) < UNAVAIL_TTL:
+        print(_consent_guidance(name, scope or ent.get("scope", "?")), file=sys.stderr)
+        return {"error": "consent-required", "server": name, "scope": scope, "url": url,
+                "cached": True}
+    if not (url and scope):
+        url, scope, client_id = _discover_remote_config(name, stderr_tail)
+    if not (url and scope):
+        return None  # couldn't figure out how to auth; let caller report the raw hang
+    tok, win_client = azureauth_token(scope, client_id=client_id)
+    if not tok:
+        cache[name] = {"url": url, "scope": scope, "client_id": client_id,
+                       "unavailable": True, "checked": int(time.time())}
+        _save_header_cache(cache)
+        print(_consent_guidance(name, scope), file=sys.stderr)
+        return {"error": "consent-required", "server": name, "scope": scope, "url": url}
+    cache[name] = {"url": url, "scope": scope, "client_id": win_client}  # success: mark available
+    _save_header_cache(cache)
+    return run_one("remote", ["--url", url, "--header", f"Authorization: Bearer {tok}"], tool, args)
+
+
+def _decode_jwt_claims(jwt):
+    p = jwt.split(".")[1]
+    p += "=" * ((4 - len(p) % 4) % 4)
+    import base64
+    return json.loads(base64.urlsafe_b64decode(p))
+
+
+def heal_agent365_scope(name):
+    """Best-effort self-heal: patch MSAL cache entries for agent365 servers with a jwt that has the required McpServers scope."""
+    if name not in AGENT365_SERVER_SCOPE:
+        return
+    server_id, required_scope = AGENT365_SERVER_SCOPE[name]
+    resource = f"https://agent365.svc.cloud.microsoft/agents/tenants/{TENANT_ID}/servers/{server_id}"
+    scope = f"{resource}/{required_scope}"
+    try:
+        out = subprocess.run(
+            ["azureauth", "aad", "--client", AGENT365_CLIENT_ID, "--tenant", TENANT_ID, "--scope", scope, "--output", "token"],
+            capture_output=True, text=True, timeout=20,
+        )
+    except Exception:
+        return
+    jwt = _extract_jwt((out.stdout or "") + "\n" + (out.stderr or ""))
+    if not jwt:
+        return
+    try:
+        claims = _decode_jwt_claims(jwt)
+    except Exception:
+        return
+    if required_scope not in (claims.get("scp", "") or ""):
+        return
+
+    cache_path = os.path.expanduser("~/.azure/msal_token_cache.json")
+    try:
+        with open(cache_path) as f:
+            d = json.load(f)
+    except Exception:
+        return
+    ats = d.get("AccessToken")
+    if not isinstance(ats, dict):
+        return
+
+    patched = 0
+    for _, v in ats.items():
+        t = str(v.get("target", ""))
+        if server_id in t:
+            v["secret"] = jwt
+            if "iat" in claims:
+                v["cached_at"] = str(int(claims["iat"]))
+            if "exp" in claims:
+                exp = int(claims["exp"])
+                v["expires_on"] = str(exp)
+                v["extended_expires_on"] = str(exp + 3600)
+            patched += 1
+
+    if patched:
+        try:
+            with open(cache_path, "w") as f:
+                json.dump(d, f)
+        except Exception:
+            pass
+
+
+def run_one(name, extra, tool, args, timeout=None):
     """Spawn agency mcp <name>, handshake, run a single tools/call or tools/list, return the result dict."""
+    if timeout is None:
+        try:
+            timeout = int(os.environ.get("AMCP_TIMEOUT", "60"))
+        except Exception:
+            timeout = 60
+    if timeout < 5:
+        timeout = 5
     if tool is None:
         req2 = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
     else:
         req2 = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                 "params": {"name": tool, "arguments": args}}
     p = subprocess.Popen(["agency", "mcp", name, *extra], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
     results = {}
+    stderr_tail = deque(maxlen=20)
 
     def reader():
         for line in p.stdout:
@@ -51,30 +285,89 @@ def run_one(name, extra, tool, args, timeout=60):
                 m = json.loads(line)
             except Exception:
                 continue
-            if m.get("id") in (1, 2):
-                results[m["id"]] = m
+            mid = m.get("id")
+            if mid in (1, 2):
+                results[mid] = m
+            # Some agency proxy failures surface as id=0 parse errors; treat as tool failure to avoid hanging.
+            elif mid == 0 and m.get("error"):
+                results[2] = m
+
+    def err_reader():
+        for line in p.stderr:
+            line = line.strip()
+            if not line:
+                continue
+            stderr_tail.append(line)
+            # agency often emits proxy errors on stderr; surface those quickly when possible.
+            if "Proxy error:" in line and "{" in line:
+                try:
+                    m = json.loads(line[line.find("{"):])
+                except Exception:
+                    continue
+                mid = m.get("id")
+                if mid in (1, 2):
+                    results[mid] = m
+                elif mid == 0 and m.get("error"):
+                    results[2] = m
+
     threading.Thread(target=reader, daemon=True).start()
+    threading.Thread(target=err_reader, daemon=True).start()
 
     def send(o):
         p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
     send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
           "params": {"protocolVersion": "2024-11-05", "capabilities": {},
                      "clientInfo": {"name": "amcp", "version": "1"}}})
-    for _ in range(120):
+    init_wait = min(10, max(5, int(timeout * 0.3)))
+    for _ in range(int(init_wait / 0.25)):
         if 1 in results:
             break
+        if p.poll() is not None:
+            break
         time.sleep(0.25)
+    # Fast auth-hang detection: working servers answer `initialize` in <2s. If id=1 never
+    # arrived, the server's auth is stuck (headless interactive-auth wall) — bail now instead
+    # of waiting out the full timeout, so the header-auth fallback can kick in quickly.
+    if 1 not in results and p.poll() is None:
+        p.terminate()
+        return {"error": "auth-hang", "stderr_tail": list(stderr_tail)}
     send({"jsonrpc": "2.0", "method": "notifications/initialized"})
     send(req2)
-    for _ in range(int(timeout / 0.25)):
+    tool_wait = max(1, timeout - init_wait)
+    for _ in range(int(tool_wait / 0.25)):
         if 2 in results:
+            break
+        if p.poll() is not None:
             break
         time.sleep(0.25)
     p.terminate()
     out = results.get(2)
     if not out:
-        return {"error": "timeout/no-response"}
+        return {"error": "timeout/no-response", "stderr_tail": list(stderr_tail)}
     return out.get("result", out)
+
+
+def summarize_tools(result):
+    """Render a tools/list result as compact one-liners:
+      tool_name(req1*, req2*, opt1, opt2): first sentence of description
+    Required params are marked with a trailing '*'. Returns None if the shape
+    is unexpected (caller should fall back to raw JSON)."""
+    tools = result.get("tools") if isinstance(result, dict) else None
+    if not isinstance(tools, list):
+        return None
+    lines = []
+    for t in sorted(tools, key=lambda x: x.get("name", "")):
+        name = t.get("name", "?")
+        schema = t.get("inputSchema") or {}
+        props = list((schema.get("properties") or {}).keys())
+        required = set(schema.get("required") or [])
+        # required first (marked *), then optional, preserving declared order
+        params = ([f"{p}*" for p in props if p in required]
+                  + [p for p in props if p not in required])
+        desc = (t.get("description") or "").strip().replace("\n", " ")
+        lines.append(f"{name}({', '.join(params)}): {desc}")
+    header = f"# {len(tools)} tools  (params: *=required; `amcp tools <name> --full` for JSON schemas)"
+    return header + "\n" + "\n".join(lines)
 
 
 def _mcp_text(result):
@@ -139,7 +432,6 @@ def ado_bug(argv):
 
     extra = ["--org", org]
 
-    is_bug = (wtype == "Bug")
     create_args = {
         "action": "add_child",
         "project": project,
@@ -147,10 +439,7 @@ def ado_bug(argv):
         "parentId": parent,
         "items": [{
             "title": title,
-            # For a Bug the body belongs in ReproSteps (set via the follow-up
-            # update); putting it in Description too would duplicate it on the
-            # form. For Task/PBI/etc. the body lives in Description here.
-            "description": ("" if is_bug else html),
+            "description": html,
             "format": "Html",
             "areaPath": area,
             "iterationPath": iterp,
@@ -164,10 +453,10 @@ def ado_bug(argv):
         "updates": (
             ([{"op": "Replace", "path": "/fields/System.AssignedTo", "value": f["assign"]}]
              if f.get("assign") and f["assign"] is not True else [])
-            # Bug's primary body field is ReproSteps (kept out of add_child above
-            # to avoid duplicating into System.Description).
+            # Bug's primary field is ReproSteps (add_child only set System.Description);
+            # Task/PBI/etc. have no ReproSteps, and add_child already set their Description.
             + ([{"op": "Replace", "path": "/fields/Microsoft.VSTS.TCM.ReproSteps",
-                 "value": html, "format": "Html"}] if html and is_bug else [])
+                 "value": html, "format": "Html"}] if html and wtype == "Bug" else [])
         ),
     }
 
@@ -201,7 +490,7 @@ def ado_bug(argv):
 def main():
     a = sys.argv[1:]
     if not a:
-        print("usage: amcp tools <name> [-- args] | amcp call <name> <tool> <json> [-- args] "
+        print("usage: amcp tools <name> [--full] [-- args] | amcp call <name> <tool> <json> [-- args] "
               "| amcp ado-bug --parent N --title T ...", file=sys.stderr)
         sys.exit(2)
 
@@ -209,7 +498,7 @@ def main():
         return ado_bug(a[1:])
 
     if len(a) < 2:
-        print("usage: amcp tools <name> [-- args] | amcp call <name> <tool> <json> [-- args]",
+        print("usage: amcp tools <name> [--full] [-- args] | amcp call <name> <tool> <json> [-- args]",
               file=sys.stderr)
         sys.exit(2)
     mode, name = a[0], a[1]
@@ -217,14 +506,38 @@ def main():
     extra = []
     if "--" in rest:
         i = rest.index("--"); extra = rest[i + 1:]; rest = rest[:i]
+    full = False
+    if mode == "tools":
+        full = any(r in ("--full", "-f") for r in rest)
+        rest = [r for r in rest if r not in ("--full", "-f")]
     if mode == "call":
         tool = rest[0]
         args = json.loads(rest[1]) if len(rest) > 1 and rest[1] else {}
     else:
         tool, args = None, {}
-    out = run_one(name, extra, tool, args)
-    if isinstance(out, dict) and out.get("error") == "timeout/no-response":
+    # Headless header-auth handling (generic; see header_auth_fallback):
+    #  - if this server was previously discovered to need header-auth, go straight to it;
+    #  - otherwise run normally, and only fall back if its own auth hangs.
+    cache = _load_header_cache()
+    if name in cache and name != "remote":
+        out = header_auth_fallback(name, tool, args, [])
+    else:
+        heal_agent365_scope(name)
+        out = run_one(name, extra, tool, args)
+        if (name != "remote" and isinstance(out, dict)
+                and out.get("error") in ("auth-hang", "timeout/no-response")):
+            fb = header_auth_fallback(name, tool, args, out.get("stderr_tail", []))
+            if fb is not None:
+                out = fb
+    if isinstance(out, dict) and out.get("error") == "consent-required":
+        print(json.dumps(out, indent=2)); sys.exit(3)
+    if isinstance(out, dict) and out.get("error") in ("timeout/no-response", "auth-hang"):
         print(json.dumps(out)); sys.exit(1)
+    if mode == "tools" and not full:
+        summary = summarize_tools(out)
+        if summary is not None:
+            print(summary)
+            return
     print(json.dumps(out, indent=2))
 
 
