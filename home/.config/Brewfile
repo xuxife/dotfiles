@@ -15,6 +15,9 @@ brew "jq"
 brew "httpie"
 brew "neovim"
 brew "glow"
+brew "sd"    # modern sed (find/replace)
+brew "tlrc"  # tldr client (community cheat sheets)
+brew "procs" # modern ps
 
 # Git & dev
 brew "gh"
