@@ -1,0 +1,14 @@
+[Unit]
+Description=Keep MSFT-AzVPN connected (boot + periodic self-heal)
+Documentation=file:///home/xingfeixu/azvpn/INSTRUCTIONS.md
+
+[Timer]
+OnBootSec=1min
+# Re-running is cheap and idempotent: if the tunnel is already up the script
+# only re-applies fix-routes.sh and exits. That doubles as the cure for Front
+# Door IPs rotating into a prefix the profile does not route.
+OnUnitActiveSec=5min
+Unit=azvpn-connect.service
+
+[Install]
+WantedBy=timers.target

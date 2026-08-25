@@ -1,0 +1,19 @@
+[Unit]
+Description=Click Connect in the headless Azure VPN Client and fix routes
+Documentation=file:///home/xingfeixu/azvpn/INSTRUCTIONS.md
+Requires=azvpn-client.service
+After=azvpn-client.service
+
+[Service]
+Type=oneshot
+# systemd's user PATH has no linuxbrew; every binary the script needs (ip in
+# /usr/sbin, curl, xdotool, import, xwininfo) must resolve from this list.
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=AZVPN_NO_SPAWN=1
+Environment=DISPLAY=:99
+ExecStart=/home/xingfeixu/azvpn/connect-headless.sh
+# Exit 3 = tunnel up but the network gate is still closed, or the cached MSAL
+# token expired and the UI is asking for a sign-in. Neither is worth a restart
+# loop; the timer retries on its own schedule and the journal keeps the reason.
+SuccessExitStatus=3
+TimeoutStartSec=600

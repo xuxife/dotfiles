@@ -1,0 +1,20 @@
+[Unit]
+Description=Window manager for the headless Azure VPN Client display
+Documentation=file:///home/xingfeixu/azvpn/INSTRUCTIONS.md
+# Without a WM the client's GTK toplevel stays 10x10 and never maps, so the
+# UI can never be clicked.
+Requires=azvpn-xvfb.service
+After=azvpn-xvfb.service
+PartOf=azvpn-xvfb.service
+
+[Service]
+Type=simple
+Environment=DISPLAY=:99
+# Xvfb's socket appears slightly after the process does; don't race it.
+ExecStartPre=/bin/bash -c 'for i in $(seq 30); do /usr/bin/xdpyinfo >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1'
+ExecStart=/usr/bin/xfwm4 --replace
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

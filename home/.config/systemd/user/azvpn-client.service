@@ -1,0 +1,30 @@
+[Unit]
+Description=Azure VPN Client (headless, on :99)
+Documentation=file:///home/xingfeixu/azvpn/INSTRUCTIONS.md
+Requires=azvpn-wm.service
+After=azvpn-wm.service
+PartOf=azvpn-xvfb.service
+# The client replays its cached MSAL refresh token out of gnome-keyring, so the
+# secret service must be up first or it would fall back to an Entra sign-in
+# prompt that nobody is there to complete.
+After=keyring-unlock.service
+Wants=keyring-unlock.service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=DISPLAY=:99
+# Xvfb has no hardware GLX and Flutter renders through OpenGL: without software
+# GL the window comes up permanently black.
+Environment=LIBGL_ALWAYS_SOFTWARE=1
+Environment=GALLIUM_DRIVER=llvmpipe
+Environment=GDK_BACKEND=x11
+ExecStart=/opt/microsoft/microsoft-azurevpnclient/microsoft-azurevpnclient
+# Killing the client tears down the tunnel, so keep it alive; azvpn-connect.timer
+# notices the tunnel is gone and re-clicks Connect.
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
