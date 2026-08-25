@@ -17,3 +17,11 @@ home/.config/gh/hosts.yml
 
 # $HOME-level
 home/Library/Quicklook
+
+# AzVPN: profile XML embeds a 256-byte <serversecret>, and cli/ holds generated
+# OpenVPN configs + tls-auth keys. Never commit these. See home/azvpn/INSTRUCTIONS.md
+# section 1d for how to re-download the profile from SharePoint.
+home/azvpn/*.xml
+home/azvpn/cli/
+home/azvpn/build/
+home/azvpn/*.log
