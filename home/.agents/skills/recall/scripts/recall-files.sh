@@ -31,7 +31,7 @@ for k in "$@"; do
     score["$f"]=$((${score["$f"]:-0} + 1))
   done < <(rg -l -i -F -e "$k" "${dirs[@]}" 2>/dev/null || true)
 done
-((${#score[@]})) || { echo "(no matches in ~/hub/state or instruction-references for: $*)"; exit 0; }
+((${#score[@]})) || { echo "no file matches for: $*"; exit 0; }
 
 for f in "${!score[@]}"; do printf '%s\t%s\n' "${score[$f]}" "$f"; done |
   sort -t$'\t' -k1,1nr -k2,2 | head -n "$max_files" |
