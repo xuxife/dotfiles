@@ -21,6 +21,12 @@ LINKS=(
   "claude/hooks:$HOME/.claude/hooks"
 )
 
+# Link personal skills one by one: ~/.agents/skills also holds skills from
+# other sources, so never replace the whole directory.
+LINKS+=(
+  "home/.agents/skills/recall:$HOME/.agents/skills/recall"
+)
+
 link_one() {
   local src="$REPO_DIR/$1"
   local dst="$2"

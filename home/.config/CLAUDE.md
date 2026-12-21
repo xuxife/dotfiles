@@ -16,3 +16,7 @@ managed by `scripts/link.sh`. Run it after cloning:
 append an entry to the `LINKS` array in `scripts/link.sh`** (format:
 `"<repo-relative-src>:<absolute-target>"`) and keep this note in sync if the
 script's interface changes.
+
+Personal agent skills under `home/.agents/skills/<name>` are linked one by one
+to `$HOME/.agents/skills/<name>` (currently `recall`); do not link the whole
+`~/.agents/skills` directory, which also holds skills from other sources.
