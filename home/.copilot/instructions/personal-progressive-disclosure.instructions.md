@@ -10,11 +10,25 @@ with the specific topic, repo, and IDs; skip it for trivial lookups. When writin
 prompt for a child session or subagent, include recall's compact "Relevant
 context" block.
 
-Delegate to a subagent (`task`, background for long work, worktree for code
-changes) rather than a new chat whenever a subagent can do the job. Chats talk
-only via `send_message`, which pollutes the user's conversation; create a chat
-only when the user will work in it, the work must run for days, or it needs its
-own workspace, and then give one self-contained prompt and do not steer it.
+**Loop-in-loop.** Know at the start whether this session is the *outer loop* or
+an *inner loop*, and say so in the first reply when it is not obvious.
+
+- Outer loop: talks with the user, owns direction and decisions, and keeps the
+  ADO work item in sync. Update its Description (context and current state) and
+  add a Discussion comment whenever a decision, milestone, blocker, or PR
+  happens, and link every PR. Do not wait to be reminded. If no work item
+  exists for multi-day work, propose one.
+- Inner loop: implements, tests, verifies, and reviews one bounded piece. Make it
+  a subagent (`task`; background for long work, worktree for code changes)
+  whenever possible. It returns its result to the outer loop, not to the user.
+  Open a new chat only when the user will work in it, the work runs for days,
+  or it needs its own workspace. Give that chat one self-contained prompt.
+
+**Never send messages to another chat or session** (`send_message`,
+`send_remote_message`, steering, queued messages) unless the user approves that
+specific message. Coordinate across sessions through the ADO work item, which
+is the shared record anyone can read. Reading another session with
+`get_session_context` is fine.
 
 For integration tasks, **start tool discovery with `amcp search <words>`**, even
 when a runbook or skill names a familiar tool. Then run `amcp describe <server>
