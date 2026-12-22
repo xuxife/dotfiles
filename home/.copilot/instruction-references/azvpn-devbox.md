@@ -1,4 +1,4 @@
-# Personal instructions: MSFT-AzVPN on the Linux CDE devbox
+# Reference: MSFT-AzVPN on the Linux CDE devbox
 
 This devbox (`devbox-hp`) is a **CDE / TDC managed Linux VM** — RG
 `WSEnvironments-Linux-CNC-Prod`, tags `TDCGroupId`/`TDCProgramId`. Its egress
@@ -120,4 +120,3 @@ and the UI is asking to sign in, or you need to edit profile settings. See
   reconnect then fails at the TLS handshake.
 - `/etc/X11/Xwrapper.config` → `allowed_users=anybody`, and the local account
   needs a password (`passwd -S` shows `P`) for xrdp PAM auth.
-

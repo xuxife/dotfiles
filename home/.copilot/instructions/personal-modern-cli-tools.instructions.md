@@ -1,37 +1,20 @@
-# Personal instructions: prefer modern CLI tools
+# Personal instructions: shell CLI defaults
 
-My devbox has faster, modern replacements for the classic Unix tools installed
-via linuxbrew (see `~/.dotfiles/home/.config/Brewfile`). When running shell
-commands, **prefer the modern tool over its legacy equivalent** unless the
-legacy one is specifically required (e.g. a script targeting POSIX, or a flag
-the modern tool lacks).
+Prefer the modern local tools when shelling out: `rg` over `grep`, `fd` over
+`find`, `eza` over `ls`, `bat -pp` over `cat`, and `sd` over `sed`. Use built-in
+code search and file-view tools instead when they fit.
 
-## Tool mapping
+The agent shell is non-interactive. Always give `eza` an explicit path (`eza .`);
+bare `eza` reads empty stdin and falsely looks like an empty directory. Ripgrep is
+recursive and uses extended regex by default: do not pass grep-style `-r` or `-E`
+(`-r` means replace and `-E` means encoding). Use `rg -P` for look-around or
+backreferences and `rg -F` for literals. When unreadable paths may produce stderr,
+shell out with `rg ... 2>/dev/null` so valid stdout matches are not lost.
 
-| Legacy | Use instead | Notes |
-| --- | --- | --- |
-| `find` | `fd` | e.g. `fd -e go foo` instead of `find . -name '*foo*.go'` |
-| `grep` | `rg` (ripgrep) | recursive by default, respects `.gitignore` |
-| `cat` | `bat` | syntax highlighting; use `bat -pp` for plain/pipe output |
-| `ls` | `eza` | e.g. `eza -la --git`; `eza --tree` for trees |
-| `sed` | `sd` | simpler find/replace, e.g. `sd 'foo' 'bar' file` |
-| `ps` | `procs` | e.g. `procs <name>` |
-| `du` | (not installed) | fall back to `du` |
-| `df` | (not installed) | fall back to `df` |
-| `man` / "how do I use X" | `tldr` | quick example-driven cheat sheets (tlrc client) |
-| `curl` (JSON APIs) | `httpie` (`http`) | for readable API calls; `curl` still fine for scripts |
-| — | `fzf` | interactive fuzzy finder |
-| — | `jq` / `yq` | JSON / YAML processing |
-| — | `glow` | render markdown in the terminal |
-| — | `lazygit`, `k9s` | git / k8s TUIs |
+`sd` edits in place with regex matching and no backup, so preview with `sd -p`
+before applying and use `-F` for literals. `fd` patterns are regex unless `-F` or
+`-g` is used. Use `jq -e` or `yq -e` when a missing/null result must fail.
+`procs` matches the whole command line and may match the agent's own shell.
 
-## Notes
-
-- These live in linuxbrew at `/home/linuxbrew/.linuxbrew/bin`. The agent's tool
-  runtime already prefers built-in `grep`/`glob`/`view` tools; this guidance is
-  for when I actually shell out (`bash`).
-- `zoxide`/`delta`/`difftastic`/`dust`/`duf`/`bottom`/`hyperfine`/`tokei` are
-  **not** installed. Don't assume they exist; add to the Brewfile first if I ask.
-- When I ask to install a new CLI tool, also add it to
-  `~/.dotfiles/home/.config/Brewfile` (in the matching section) so it's tracked
-  and reproducible, then confirm the binary resolves.
+For additional examples and verified edge cases, read
+`/home/xingfeixu/.dotfiles/home/.copilot/instruction-references/modern-cli-tools.md`.

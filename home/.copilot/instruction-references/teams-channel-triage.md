@@ -1,4 +1,4 @@
-# Personal instructions: Teams channel triage output
+# Reference: Teams channel triage output
 
 When helping me triage / catch up on a Microsoft Teams channel:
 

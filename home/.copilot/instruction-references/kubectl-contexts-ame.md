@@ -1,4 +1,4 @@
-# Personal instructions: kubeconfigs for AME devinfra regional underlays (host runner)
+# Reference: kubeconfigs for AME devinfra regional underlays (host runner)
 
 On the AME host runner machine, kubeconfigs for the AME devinfra regional underlay
 clusters live at:
