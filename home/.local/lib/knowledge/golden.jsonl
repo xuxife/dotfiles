@@ -22,3 +22,13 @@
 {"query": "set up a new worktree for aks-rp", "expect": ["runbook:repo-index"]}
 {"query": "I don't have access to the AKS E2E subscription", "expect": ["runbook:aks-e2e-sp-login"]}
 {"query": "draft an email in gmail to the team", "expect": ["runbook:google-workspace-mcp"]}
+{"query": "你读一下这个 ev2 release https://ra.ev2portal.azure.net/#/rollouts/Prod/x/y/z", "expect": ["runbook:ev2-release"]}
+{"query": "已经 merge，你来 build + release 到 staging + sea", "expect": ["runbook:ev2-release"]}
+{"query": "18353269 的 ci check 挂了，你修一下，然后读一下 agency comment", "expect": ["runbook:ado-pr-lifecycle"]}
+{"query": "可以，开一个 backport PR 吧", "expect": ["runbook:ado-pr-lifecycle"]}
+{"query": "清理一下过期的 standalone", "expect": ["runbook:standalone-lifecycle"]}
+{"query": "standalone-261213hvqezx 删掉", "expect": ["runbook:standalone-lifecycle"]}
+{"query": "重新看看 e2e 最新的状况，你接手剩下的几个 failure 桶", "expect": ["runbook:e2e-investigation"]}
+{"query": "你帮我准备一下 draft 回复这个 teams 消息", "expect": ["runbook:teams-helpdesk"]}
+{"query": "这个 standalone 用的 branch 太老了，被 winterchimes flag 了", "expect": ["runbook:standalone-lifecycle"]}
+{"query": "我需要处理 icm 51234567 总结一下问题，有没有类似的 icm 或者 ado work item", "expect": ["runbook:icm-investigation"]}

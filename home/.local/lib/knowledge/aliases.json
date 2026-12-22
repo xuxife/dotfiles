@@ -12,6 +12,7 @@
     "stuck"
    ],
    "pin": [
+    "runbook:ev2-release",
     "tool:ev2",
     "tool:ev2/get_rollout_summary",
     "tool:ev2/get_ev2_best_practices",
@@ -97,10 +98,11 @@
     "merge"
    ],
    "pin": [
+    "runbook:ado-pr-lifecycle",
     "tool:ado",
     "runbook:agency-mcp-usage"
    ],
-   "note": "ADO PRs: `amcp search ado pull request`; GitHub PRs: gh CLI with the right account (see github-accounts)."
+   "note": "PRs: follow ado-pr-lifecycle (merge-ready = all checks green and Agency threads resolved); GitHub PRs use gh with the right account."
   },
   "pr": {
    "same_as": "pull request"
@@ -145,6 +147,7 @@
     "query"
    ],
    "pin": [
+    "runbook:kusto-devinfra",
     "tool:kusto",
     "tool:asi"
    ],
@@ -163,6 +166,7 @@
     "triage"
    ],
    "pin": [
+    "runbook:teams-helpdesk",
     "skill:teams-channel-triage",
     "runbook:teams-channel-triage"
    ],
@@ -337,6 +341,61 @@
   },
   "previously": {
    "same_as": "what did we decide"
+  },
+  "standalone": {
+   "terms": [
+    "deploy-controller",
+    "e2eBuildVersion"
+   ],
+   "pin": [
+    "runbook:standalone-lifecycle"
+   ],
+   "note": "Delete a standalone only with: kubectl delete --context msfteastus -n deploy-controller-system deploys -l e2eBuildVersion=<build version>"
+  },
+  "e2e": {
+   "terms": [
+    "build",
+    "babysit",
+    "failure bucket",
+    "flake"
+   ],
+   "pin": [
+    "runbook:e2e-investigation"
+   ]
+  },
+  "babysit": {
+   "same_as": "e2e"
+  },
+  "ci check": {
+   "same_as": "pull request"
+  },
+  "gate": {
+   "same_as": "pull request"
+  },
+  "merge conflict": {
+   "same_as": "pull request"
+  },
+  "backport": {
+   "same_as": "pull request"
+  },
+  "agency comment": {
+   "same_as": "pull request"
+  },
+  "winterchimes": {
+   "terms": [
+    "cve",
+    "red flag",
+    "image patching",
+    "acr"
+   ],
+   "pin": [
+    "runbook:kusto-devinfra",
+    "runbook:standalone-lifecycle",
+    "runbook:1es-paved-path-tracking"
+   ]
+  },
+  "cve": {
+   "same_as": "winterchimes"
   }
  }
 }
