@@ -21,3 +21,12 @@ script's interface changes.
 Personal agent skills under `home/.agents/skills/<name>` are linked one by one
 to `$HOME/.agents/skills/<name>` (currently `recall`); do not link the whole
 `~/.agents/skills` directory, which also holds skills from other sources.
+
+The knowledge router (`home/.local/lib/knowledge/`, exposed as `amcp find`) is
+injected into every Copilot prompt by `home/.copilot/hooks/knowledge-router.sh`,
+linked to `~/.copilot/hooks/knowledge-router.sh`. Register it in the untracked
+`~/.copilot/settings.json` under `hooks.userPromptSubmitted` as
+`{"type": "command", "bash": "f=\"$HOME/.copilot/hooks/knowledge-router.sh\"; [ -r \"$f\" ] && bash \"$f\"; exit 0", "timeoutSec": 5}`
+so a missing link also fails open.
+The hook always exits 0 and prints nothing on error; set `KL_ROUTER_DISABLE=1` to
+turn it off. Tests: `python3 -m unittest discover -s home/.local/lib/knowledge/tests`.
