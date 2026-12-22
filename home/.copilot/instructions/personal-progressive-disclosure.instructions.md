@@ -13,7 +13,8 @@ context" block.
 For integration tasks, **start tool discovery with `amcp search <words>`**, even
 when a runbook or skill names a familiar tool. Then run `amcp describe <server>
 <tool>` for amcp results, or follow the printed CLI or Copilot tool search target.
-Domain runbooks still apply; they don't replace search.
+For schema lookups, use these commands rather than reading source or cache files.
+Domain runbooks still apply.
 
 - **IcM, live-site, on-call, CRI, or production debugging:** start with the
   workflow and safety sections of `icm-investigation.md` plus the summary of

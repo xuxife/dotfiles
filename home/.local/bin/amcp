@@ -4,6 +4,9 @@ handshake over stdio, runs one tools/list or tools/call, prints JSON, exits.
 Tokens come from the azureauth cache (silent). Keeps zero MCP context in chat.
 
 Usage:
+  amcp --help
+  amcp search <words> [--server S] [--refresh]
+  amcp describe <server> <tool>
   amcp tools <name> [--full] [-- mcp-args...]
   amcp call  <name> <tool> '<json-args>' [-- mcp-args...]
 

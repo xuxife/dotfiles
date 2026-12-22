@@ -24,7 +24,9 @@ uncached servers inferred from the query. Use `--server` to load a specific
 server, or unscoped `--refresh` to scan all servers (slow, serial, and still
 honors the auth negative cache). Listings expire after one day and live in
 `${XDG_CACHE_HOME:-~/.cache}/amcp/tools-v1`. A missing match is not proof that
-an unprobed server lacks the tool. `gh`, `az`, `kubectl`, and `fx` results are
+an unprobed server lacks the tool. Discovery never runs `tools/call`; a fresh
+scoped listing or description uses the cache without starting the server.
+`gh`, `az`, `kubectl`, and `fx` results are
 shell commands; `Copilot tool_search:` results are native-tool searches, not
 shell commands or `amcp call` targets.
 
