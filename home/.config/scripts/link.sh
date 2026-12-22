@@ -9,16 +9,19 @@
 
 set -euo pipefail
 
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REPO_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.." && pwd)"
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
 
 # Format: "<source-relative-to-repo>:<target-absolute-path>"
 LINKS=(
-  ".gitconfig:$HOME/.gitconfig"
-  "claude/CLAUDE.md:$HOME/.claude/CLAUDE.md"
-  "claude/settings.json:$HOME/.claude/settings.json"
-  "claude/hooks:$HOME/.claude/hooks"
+  "home/.gitconfig:$HOME/.gitconfig"
+  "home/.claude/CLAUDE.md:$HOME/.claude/CLAUDE.md"
+  "home/.claude/settings.json:$HOME/.claude/settings.json"
+  "home/.claude/hooks:$HOME/.claude/hooks"
+  "home/.local/bin/bazel-output-cleanup:$HOME/.local/bin/bazel-output-cleanup"
+  "home/.config/systemd/user/bazel-output-cleanup.service:$HOME/.config/systemd/user/bazel-output-cleanup.service"
+  "home/.config/systemd/user/bazel-output-cleanup.timer:$HOME/.config/systemd/user/bazel-output-cleanup.timer"
 )
 
 # Link personal skills one by one: ~/.agents/skills also holds skills from

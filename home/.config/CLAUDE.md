@@ -1,6 +1,7 @@
-# Dotfiles repo (`~/.config`)
+# Dotfiles repo (`~/.dotfiles`)
 
-This repo is cloned to `~/.config` and contains personal config files.
+This repo is cloned to `~/.dotfiles` and contains personal config files under
+`home/`.
 
 ## Symlinks
 
@@ -8,8 +9,8 @@ Files in this repo that need to be symlinked into `$HOME` (or elsewhere) are
 managed by `scripts/link.sh`. Run it after cloning:
 
 ```sh
-~/.config/scripts/link.sh           # create/refresh links
-~/.config/scripts/link.sh --dry-run # preview only
+~/.dotfiles/home/.config/scripts/link.sh           # create/refresh links
+~/.dotfiles/home/.config/scripts/link.sh --dry-run # preview only
 ```
 
 **When adding a new file to this repo that should be symlinked into place,
