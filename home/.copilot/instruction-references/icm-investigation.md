@@ -804,6 +804,14 @@ writable** through the MCP. Setting keywords/tags is a usable proxy, but say pla
 that the dropdowns still need a human in the portal; do not imply the incident was
 re-classified when it was not.
 
+## amcp IcM write limits (observed 2026-12)
+
+`icm transfer_incident` fails from the agent ("requires client support for form
+elicitation"): draft the target queue and reason and hand the transfer to xuxife
+in the portal. `acknowledge_incident` errors if the incident is already
+acknowledged. `get_incident_details_by_id` output is large; extract it with
+`jq '.content[].text|fromjson'`. Sources: sessions 15780ce3, 96b83813, e842e017.
+
 ## Mitigating an incident — `mitigate_incident` and its three traps
 
 ```sh
