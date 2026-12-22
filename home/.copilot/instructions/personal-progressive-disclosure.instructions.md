@@ -41,6 +41,12 @@ context" block.
   `aks-rp` release-branch PR:** read `ado-task-defaults.md`.
 - **Choosing a repo, creating a worktree, or relying on the local clone layout:**
   read `repo-index.md`.
+- **An AKS team procedure (on-call, release, standalone, E2E, PR, Kusto, CVE…)
+  with no runbook above:** the AKS team skills are not loaded; treat
+  `~/repo/aks-skills` (hourly-synced) as a runbook library. Find one with
+  `rg -il '<keywords>' ~/repo/aks-skills --glob SKILL.md`, read it, and
+  check its commands against current code/data before acting, since they may be
+  stale or wrong.
 - **MSFT-AzVPN, network-gated Microsoft services, or a 403 that may be a VPN gate:**
   read `azvpn-devbox.md` before changing VPN state or debugging authentication.
 - **Unfamiliar local CLI behavior or a command involving `rg`, `eza`, `sd`, `fd`,
