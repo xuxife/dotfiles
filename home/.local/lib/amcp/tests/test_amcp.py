@@ -112,6 +112,99 @@ class ExitStatusTests(unittest.TestCase):
         self.assertIn("# 1 tools", output)
 
 
+class DiscoveryTests(unittest.TestCase):
+    def test_scoped_listing_is_cached_expires_and_honors_negative_cache(self):
+        first = [{"name": "get_old"}]
+        second = [{"name": "get_new"}]
+        third = [{"name": "get_latest"}]
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(amcp.os.environ, {"XDG_CACHE_HOME": directory}),
+            mock.patch.object(amcp, "_load_header_cache", return_value={}) as auth,
+            mock.patch.object(amcp, "dispatch_tool", side_effect=[
+                {"tools": first}, {"tools": second}, {"tools": third},
+            ]) as dispatch,
+        ):
+            self.assertEqual(amcp.discover_tools("ado"), first)
+            self.assertEqual(amcp.discover_tools("ado"), first)
+            dispatch.assert_called_once_with("ado", None, {}, ["--org", "msazure"])
+            self.assertEqual(amcp.discover_tools("ado", refresh=True), second)
+            path = amcp._cache_dir() / "ado.json"
+            expired = amcp.time.time() - amcp.DISCOVERY_TTL - 60
+            amcp.os.utime(path, (expired, expired))
+            self.assertEqual(amcp.discover_tools("ado"), third)
+            auth.return_value = {"ado": {"unavailable": True, "checked": amcp.time.time()}}
+            with self.assertRaisesRegex(ValueError, "recently unavailable"):
+                amcp.discover_tools("ado", refresh=True)
+            self.assertEqual(dispatch.call_count, 3)
+
+    def test_search_prefers_native_calendar_and_does_not_probe_microsoft_calendar(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(amcp.os.environ, {"XDG_CACHE_HOME": directory}),
+            mock.patch.object(amcp, "_available_servers", return_value={
+                "calendar": "Microsoft Calendar MCP server",
+            }),
+            mock.patch.object(amcp, "dispatch_tool") as dispatch,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            self.assertEqual(amcp.search_tools(["Google", "calendar", "tomorrow"]), 0)
+        dispatch.assert_not_called()
+        self.assertIn("Copilot tool_search: google-workspace get_events",
+                      output.getvalue().splitlines()[0])
+
+    def test_describe_uses_schema_with_a_shell_safe_example(self):
+        schema = {
+            "properties": {
+                "mode": {"enum": ["owner's"], "type": "string", "description": "Choice"},
+                "items": {"type": "array", "items": {"type": "integer"}},
+            },
+            "required": ["mode"],
+        }
+        with (
+            mock.patch.object(amcp, "discover_tools", return_value=[
+                {"name": "get_data", "inputSchema": schema},
+            ]),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            amcp.describe_tool(["ado", "get_data"])
+        rendered = output.getvalue()
+        self.assertIn("ado/get_data [read]", rendered)
+        self.assertIn("mode (string, required): Choice", rendered)
+        self.assertIn("items (array[integer], optional)", rendered)
+        cmd = amcp.shlex.split(rendered.splitlines()[-1])
+        self.assertEqual(json.loads(cmd[4]), {"mode": "owner's"})
+        self.assertEqual(cmd[5:], ["--", "--org", "msazure"])
+
+    def test_typed_call_converts_arguments_and_warns_without_blocking_write(self):
+        schema = {
+            "properties": {
+                "repositoryId": {"type": ["string", "null"]},
+                "dryRun": {"default": False},
+                "rules": {"type": "array"},
+            },
+            "required": ["repositoryId"],
+        }
+        argv = ["amcp", "call", "demo", "update_rules", "--repository-id", "123",
+                "--dry-run", "true", "--rules", "[1,2]"]
+        with (
+            mock.patch.object(amcp.sys, "argv", argv),
+            mock.patch.object(amcp, "discover_tools", return_value=[
+                {"name": "update_rules", "inputSchema": schema},
+            ]),
+            mock.patch.object(amcp, "dispatch_tool", return_value={"content": []}) as dispatch,
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()) as errors,
+        ):
+            amcp.main()
+        dispatch.assert_called_once_with("demo", "update_rules", {
+            "repositoryId": "123", "dryRun": True, "rules": [1, 2],
+        }, [])
+        self.assertEqual(json.loads(output.getvalue()), {"content": []})
+        self.assertEqual(len(errors.getvalue().splitlines()), 1)
+        self.assertIn("write operations need user approval", errors.getvalue())
+
+
 class SessionTests(unittest.TestCase):
     def test_http_call_discovers_tools_in_the_same_session(self):
         replies = [

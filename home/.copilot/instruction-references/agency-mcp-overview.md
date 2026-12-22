@@ -1,7 +1,7 @@
 # Reference: Agency MCP overview
 
-I deliberately keep MCP servers **out of the chat context** (no live
-`~/.copilot/mcp-config.json`). Instead, reach Microsoft/Azure MCP tools
-**on demand** through the helper `~/.local/bin/amcp`, which spawns
-`agency mcp <server>`, does the stdio handshake, runs a single call, and
-exits — zero standing MCP context. Auth is silent via the azureauth cache.
+Discover integrations with `amcp search <words>`. Inspect Microsoft/Azure MCP
+tools with `amcp describe <server> <tool>` and invoke one with `amcp call`.
+Agency and the other servers managed by `amcp` are one-shot, not registered
+in the chat context. Where configured, Google Workspace, Google Maps and
+send-only Telegram remain deferred native Copilot MCP tools. GitHub uses `gh`.

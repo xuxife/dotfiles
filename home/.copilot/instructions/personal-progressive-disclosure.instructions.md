@@ -1,17 +1,19 @@
 # Personal instructions: progressive disclosure
 
-Keep the default instruction context small. Detailed runbooks and accumulated
-operational knowledge live under
-`/home/xingfeixu/.dotfiles/home/.copilot/instruction-references/`; do not assume
-their contents from memory. When a task matches a trigger below, read the named
-reference before investigating, proposing actions, or making changes. Read only the
-relevant reference and, for a long file, only the relevant sections first.
+Runbooks live under `/home/xingfeixu/.dotfiles/home/.copilot/instruction-references/`.
+For a trigger below, read the relevant sections before investigating, proposing
+actions, or making changes. Do not rely on memory for their contents.
 
 Use the `recall` skill before non-trivial work, before taking over an existing PR,
 work item, or incident, and when a request may build on earlier decisions. Search
 with the specific topic, repo, and IDs; skip it for trivial lookups. When writing a
 prompt for a child session or subagent, include recall's compact "Relevant
 context" block.
+
+For integration tasks, **start tool discovery with `amcp search <words>`**, even
+when a runbook or skill names a familiar tool. Then run `amcp describe <server>
+<tool>` for amcp results, or follow the printed CLI or Copilot tool search target.
+Domain runbooks still apply; they don't replace search.
 
 - **IcM, live-site, on-call, CRI, or production debugging:** start with the
   workflow and safety sections of `icm-investigation.md` plus the summary of
@@ -21,16 +23,13 @@ context" block.
 - **Privacy Manager, annual privacy review, S360 GDPR compliance, manifest tagging,
   or data classification:** read the overview and the exact workflow section in
   `privacy-manager-mcp.md`; load the taxonomy sections only for classification work.
-- **Microsoft/Azure MCP through `amcp`:** read `agency-mcp-usage.md`, then the
-  relevant section of `agency-mcp-server-notes.md`. Use
-  `agency-mcp-server-catalog.md` only to discover which server covers a domain.
+- **Microsoft/Azure MCP auth or server quirks:** read the relevant section of
+  `agency-mcp-server-notes.md`.
 - **1ES / engineering-systems questions (ADO, pipelines, pools, NetIso, 1ES PT,
-  CloudBuild, EngHub how-tos) or "ask ESChat":** use `amcp call es-chat ...`; read
-  the `es-chat` section of `agency-mcp-server-notes.md` first. Do not register
-  ESChat as a native MCP server.
-- **Writing Kusto queries (KQL):** if useful, look for a similar saved query or
-  dashboard page in ASI (`amcp tools asi`) to help construct the KQL. This is
-  optional; skip the lookup when you already have a suitable query.
+  CloudBuild, EngHub how-tos) or "ask ESChat":** use `amcp`; read `es-chat` in
+  `agency-mcp-server-notes.md` first. Do not register ESChat as a native MCP server.
+- **Writing Kusto queries (KQL):** optionally use a saved ASI query or dashboard
+  for a starting point. Skip this if you already have a suitable query.
 - **Watching an ADO/GitHub PR, `watch` / `finish-pr`, or Agency Gateway:**
   read the matching section of `agency-mcp-usage.md`. Prefer the native PR watcher
   over model-driven polling, but preview with `--once --dry-run` and obtain approval
@@ -59,8 +58,7 @@ context" block.
   `kubectl-contexts-ame.md` or `kubectl-contexts-msftprod.md`, respectively.
 - **Triaging or catching up on a Teams channel:** read
   `teams-channel-triage.md`.
-- **Reading an X/Twitter post, thread or profile (x.com / twitter.com links):**
-  use the `fx` CLI; read `x-twitter-fxapi.md` first.
+- **X/Twitter posts, threads or profiles:** read `x-twitter-fxapi.md`.
 - **1ES paved path, container patching (Copa/Dalec/kpatch), overlay/addon image
   build decisions, or "check the 1ES/patching chats":** read
   `1es-paved-path-tracking.md` (tracked chat IDs, last-read dates, open questions).
@@ -88,9 +86,9 @@ Safety-critical rules stay always active:
 - For incident investigation, read the incident and existing human/automation
   discussion before doing new telemetry work, and distinguish confirmed,
   suspected, and disproven hypotheses.
-- Never guess an `amcp` tool name. Run `amcp tools <server>` first; inspect
-  `--full` before constructing nontrivial arguments. Probe multiple servers
-  serially, not in parallel.
+- Never guess an `amcp` tool name. Discover it first; inspect its schema with
+  `amcp describe` or `amcp tools <server> --full` for nontrivial arguments.
+  Probe multiple servers serially, not in parallel.
 - Before a Privacy Manager or S360 write, read the current state and the relevant
   write caveats from the reference; never probe accepted values by writing.
 - On this devbox, use normal interactive browser login for `az login`; never use

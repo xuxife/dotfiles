@@ -1,0 +1,90 @@
+[
+  {
+    "server": "gh",
+    "name": "gh (GitHub)",
+    "purpose": "Read GitHub pull requests, PRs, issues, repositories, code and workflow runs.",
+    "access": "read",
+    "example": "gh pr list",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/github-accounts.md"
+  },
+  {
+    "server": "az",
+    "name": "az (Azure CLI)",
+    "purpose": "Inspect the current Azure subscription and account, or Azure resources, ARM and Entra.",
+    "access": "read",
+    "example": "az account show",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/interactive-az-login.md"
+  },
+  {
+    "server": "kubectl",
+    "name": "kubectl (Kubernetes)",
+    "purpose": "Inspect Kubernetes and AKS contexts, clusters, pods, deployments and logs.",
+    "access": "read",
+    "example": "kubectl config current-context",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/kubectl-contexts-msftprod.md"
+  },
+  {
+    "server": "fx",
+    "name": "fx (X/Twitter post)",
+    "purpose": "Read a public X or Twitter post, thread, conversation or profile by URL.",
+    "access": "read",
+    "example": "fx post https://x.com/jack/status/20",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/x-twitter-fxapi.md"
+  },
+  {
+    "server": "asi",
+    "name": "asi (Azure Service Insights)",
+    "purpose": "Find saved ASI dashboards, pages and KQL queries via the AKS harness launcher, wrapped by amcp.",
+    "access": "read",
+    "example": "amcp describe asi explore_content",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/agency-mcp-usage.md"
+  },
+  {
+    "server": "google-workspace",
+    "name": "Google Calendar events",
+    "purpose": "Read your Google Calendar schedule, appointments and upcoming meetings.",
+    "access": "read",
+    "example": "Copilot tool_search: google-workspace get_events",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace",
+    "name": "Gmail messages",
+    "purpose": "Search Gmail messages and threads in your Google Workspace mailbox.",
+    "access": "read",
+    "example": "Copilot tool_search: google-workspace search_gmail_messages",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace",
+    "name": "Google Drive files",
+    "purpose": "Search Google Drive for files and folders including Docs, Sheets and Slides.",
+    "access": "read",
+    "example": "Copilot tool_search: google-workspace search_drive_files",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
+  },
+  {
+    "server": "google-maps",
+    "name": "Google Maps places",
+    "purpose": "Find public places, addresses and locations with Google Maps.",
+    "access": "read",
+    "example": "Copilot tool_search: google-maps search_places",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
+  },
+  {
+    "server": "google-maps",
+    "name": "Google Maps route",
+    "purpose": "Look up public directions, distances and travel times between places.",
+    "access": "read",
+    "example": "Copilot tool_search: google-maps compute_routes",
+    "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
+  },
+  {
+    "server": "telegram-personal",
+    "name": "Telegram personal alert",
+    "purpose": "Send an approved generic alert to the configured Telegram private chat; send-only, no inbox.",
+    "access": "write",
+    "example": "Copilot tool_search: telegram-personal send_message",
+    "reference": "~/.dotfiles/home/.copilot/instructions/personal-progressive-disclosure.instructions.md"
+  }
+]

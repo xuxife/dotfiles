@@ -1,15 +1,54 @@
 # Reference: Agency MCP usage
 
-Usage:
+Use `amcp` as the discovery entry point. See the [overview](agency-mcp-overview.md)
+for how the one-shot caller fits with native Copilot MCP servers.
 
 ```sh
+amcp --help
+amcp search ADO pull requests
+amcp search rollout status --server ev2
+amcp search rollout status --server ev2 --refresh
+amcp describe ado repo_pull_request
+amcp call ado repo_pull_request '{"action":"list","createdByMe":true}' -- --org msazure
+amcp call ado repo_pull_request --action list --created-by-me true
 amcp tools <server>                      # compact one-liners: tool(req*, opt): desc
-amcp tools <server> --full               # full JSON incl. inputSchema (for writing call args)
-amcp call  <server> <tool> '<json-args>' # invoke one tool
+amcp tools <server> --full               # full JSON including nested schemas
 amcp tools <server> -- <extra-args>      # pass args through to `agency mcp`
 amcp datapedia-login                     # one-time browser sign-in for the native datapedia server
 amcp ev2-rollout --service-id G --service-group S   # track a Managed SDP rollout incl. rings
 ```
+
+Search ranks tool names and descriptions and prints the next command to run.
+Broad search uses cached listings, the adjacent CLI catalog, and a few likely
+uncached servers inferred from the query. Use `--server` to load a specific
+server, or unscoped `--refresh` to scan all servers (slow, serial, and still
+honors the auth negative cache). Listings expire after one day and live in
+`${XDG_CACHE_HOME:-~/.cache}/amcp/tools-v1`. A missing match is not proof that
+an unprobed server lacks the tool. `gh`, `az`, `kubectl`, and `fx` results are
+shell commands; `Copilot tool_search:` results are native-tool searches, not
+shell commands or `amcp call` targets.
+
+`describe` shows the parameters and a shell-quoted example for editing. Typed
+flags use kebab-case parameter names and JSON values for booleans, numbers,
+arrays and objects; strings are passed as text. For complex schemas prefer the
+original JSON call. ADO discovery and typed calls default to `--org msazure`;
+existing JSON calls keep their existing pass-through behavior.
+
+The read/write label is advisory, not a permission check. Multipurpose or
+unknown tools can be marked write even when a particular action only reads.
+`amcp call` prints a warning on stderr for write operations, but does not stop
+them. Obtain required user approval before calling and follow the domain runbook;
+the warning is not approval.
+
+On the Linux devbox, the Agent Host has its own GitHub MCP switch, separate from
+`copilot mcp disable github-mcp-server`. Its unmanaged
+`~/.vscode-server/data/User/globalStorage/agent-host-config.json` was backed up
+before setting only `githubMcpServerEnabled` to `false`. A new chat still saw the
+route until GitHub MCP was disabled in Customization. A subsequent fresh chat
+confirmed that GitHub tools and routing were absent while Google Workspace,
+Google Maps, and Telegram remained registered. The running host can rewrite
+the JSON with its in-memory settings, so verify the actual tool list in a fresh
+chat, not just the file. Use `gh` for GitHub.
 
 Four servers are **dnx-launched vendor MCP servers** rather than agency proxies —
 `ev2`, `geneva-monitoring`, `geneva-actions`, `dgrep`. They are called exactly like
