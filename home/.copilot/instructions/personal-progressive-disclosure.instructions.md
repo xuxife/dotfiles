@@ -10,6 +10,12 @@ with the specific topic, repo, and IDs; skip it for trivial lookups. When writin
 prompt for a child session or subagent, include recall's compact "Relevant
 context" block.
 
+Delegate to a subagent (`task`, background for long work, worktree for code
+changes) rather than a new chat whenever a subagent can do the job. Chats talk
+only via `send_message`, which pollutes the user's conversation; create a chat
+only when the user will work in it, the work must run for days, or it needs its
+own workspace, and then give one self-contained prompt and do not steer it.
+
 For integration tasks, **start tool discovery with `amcp search <words>`**, even
 when a runbook or skill names a familiar tool. Then run `amcp describe <server>
 <tool>` for amcp results, or follow the printed CLI or Copilot tool search target.
