@@ -1,0 +1,24 @@
+{"query": "帮我看下这次 release 卡在哪个 region 了", "expect": ["tool:ev2"]}
+{"query": "queue a manual managed SDP run and skip the bakes", "expect": ["runbook:managed-sdp-wait-durations"]}
+{"query": "waitRegion ValidationFailed duration not in allowed range", "expect": ["runbook:managed-sdp-wait-durations"]}
+{"query": "can we roll out next week or is there a holiday freeze?", "expect": ["runbook:ccoa-change-freeze"]}
+{"query": "investigate IcM 51234567, the customer says nodes are NotReady", "expect": ["runbook:icm-investigation"]}
+{"query": "这个 CRI 是什么情况，帮我看看", "expect": ["runbook:icm-investigation"]}
+{"query": "review the comments on my ADO pull request and tell me what is blocking merge", "expect": ["tool:ado"]}
+{"query": "create an ADO task for Jash and link it to my PR", "expect": ["runbook:ado-task-defaults"]}
+{"query": "which github account should I use to comment on Azure/azure-cli?", "expect": ["runbook:github-accounts"]}
+{"query": "write a KQL query for apiserver latency of this cluster", "expect": ["tool:kusto"]}
+{"query": "catch up on the AKS dev infra teams channel", "expect": ["skill:teams-channel-triage"]}
+{"query": "az login keeps failing on this devbox", "expect": ["runbook:interactive-az-login"]}
+{"query": "I get a 403 from the internal portal, is it the VPN?", "expect": ["runbook:azvpn-devbox"]}
+{"query": "kubectl to the msftprod buildfarm underlay", "expect": ["runbook:kubectl-contexts-msftprod"]}
+{"query": "check the 1ES patching chats about copa and dalec", "expect": ["runbook:1es-paved-path-tracking"]}
+{"query": "annual privacy review in Privacy Manager for our service", "expect": ["runbook:privacy-manager-mcp"]}
+{"query": "read this X thread https://x.com/someone/status/123", "expect": ["runbook:x-twitter-fxapi"]}
+{"query": "connect to my mac and take a screenshot of the android phone", "expect": ["runbook:mac-remote-access"]}
+{"query": "watch the build and ping me when it finishes", "expect": ["runbook:async-monitoring-pattern"]}
+{"query": "what did we decide before about Telegram as an entry point?", "expect": ["skill:recall"]}
+{"query": "上次我们怎么处理 standalone 删除的？", "expect": ["skill:recall"]}
+{"query": "set up a new worktree for aks-rp", "expect": ["runbook:repo-index"]}
+{"query": "I don't have access to the AKS E2E subscription", "expect": ["runbook:aks-e2e-sp-login"]}
+{"query": "draft an email in gmail to the team", "expect": ["runbook:google-workspace-mcp"]}
