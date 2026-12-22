@@ -70,7 +70,7 @@ SKIP_PROMPTS = ("You have not yet marked the task as complete",)
 def words(text):
     text = re.sub(r"\bPRs?\b", "pull request", text)
     text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
-    text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
     out = []
     for word in re.findall(r"[a-z0-9]+", text.lower()):
         if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "is", "us")):

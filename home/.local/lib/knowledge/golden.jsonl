@@ -32,3 +32,4 @@
 {"query": "你帮我准备一下 draft 回复这个 teams 消息", "expect": ["runbook:teams-helpdesk"]}
 {"query": "这个 standalone 用的 branch 太老了，被 winterchimes flag 了", "expect": ["runbook:standalone-lifecycle"]}
 {"query": "我需要处理 icm 51234567 总结一下问题，有没有类似的 icm 或者 ado work item", "expect": ["runbook:icm-investigation"]}
+{"query":"我想查最近 E2E 失败的 build 分布，应该用哪个 Kusto cluster","expect":["runbook:kusto-devinfra","runbook:e2e-investigation"]}

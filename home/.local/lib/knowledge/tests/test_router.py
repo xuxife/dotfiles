@@ -86,6 +86,9 @@ class RouterTest(Fixture):
         self.assertEqual(aliases, ["release"])
         self.assertEqual(notes, ["Never pass wait_* below PT1M."])
 
+    def test_tokenizer_keeps_digit_acronyms_whole(self):
+        self.assertEqual(self.r.words("E2E EV2 getRolloutSummary"), ["e2e", "ev2", "get", "rollout", "summary"])
+
     def test_chinese_alias_matches_by_substring(self):
         ids, _, _, aliases = self.ids("帮我看下这次发布", sessions=False)
         self.assertEqual(aliases, ["发布"])
