@@ -25,3 +25,6 @@ home/azvpn/*.xml
 home/azvpn/cli/
 home/azvpn/build/
 home/azvpn/*.log
+
+# Python bytecode from amcp/router imports
+__pycache__/
