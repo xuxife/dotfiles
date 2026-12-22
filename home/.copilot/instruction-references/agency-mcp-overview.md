@@ -1,4 +1,4 @@
-# Personal instructions: Agency MCP overview
+# Reference: Agency MCP overview
 
 I deliberately keep MCP servers **out of the chat context** (no live
 `~/.copilot/mcp-config.json`). Instead, reach Microsoft/Azure MCP tools

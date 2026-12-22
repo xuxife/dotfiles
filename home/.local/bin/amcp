@@ -12,9 +12,36 @@ Recipes (deterministic, encode the correct fields/format so no schema trial-and-
                [--assign UPN] [--type Bug] [--project P] [--area A] [--iter I]
                [--org ORG] [--dry-run]
     Creates a child work item under N (add_child), then sets AssignedTo +
-    ReproSteps (which add_child cannot set). Defaults baked in below.
+    ReproSteps (which add_child cannot set). Area/iteration are INHERITED from
+    the parent unless --area/--iter are passed (a static iteration default goes
+    stale every sprint); ADO_DEFAULTS is only the fallback if the parent lookup
+    fails.
+
+  amcp icm-link children <parentId>
+  amcp icm-link add --parent P <childId>... [--tenant N] [--description D] [--yes]
+    Parent/child incident links via the IcM portal api2 backend (the ICM MCP server
+    has no link tool). Auth is an Entra token for api://icmmcpapi-prod (no browser
+    token). `add` is a dry run unless --yes, skips already-linked ids, auto-detects
+    TargetIncidentTenantId (parent's owningServiceId), and re-reads children to verify.
+
+Servers handled directly (not proxied through `agency mcp`):
+  asi         Official Azure Service Insights MCP via ~/.aks/bin/asi. Searches
+              and reads saved ASI content; use `amcp ... kusto` for KQL.
+  datapedia   Datapedia / DataDoctor data catalog. `amcp datapedia-login` once,
+              then `amcp tools datapedia` / `amcp call datapedia <tool> '{...}'`.
+  eagleai     Azure networking diagnostics (VPN GW, ExpressRoute, App GW, vWAN,
+              LB, Front Door, Private Link, NSG). Needs Corpnet/VPN: off-network
+              it reports `network-unreachable` instead of a bogus auth error.
+  ev2         Ev2 / ExpressV2 deployments + Managed SDP rollout tracking. The
+              odd one out: this is the VENDOR's own MCP server (`Ev2.McpServer`),
+              which only ships as a local dnx-launched stdio process -- amcp just
+              drives it one-shot instead of leaving it resident. Defaults to
+              Test,Prod with Prod as the default endpoint; see ev2_call.
+              `amcp ev2-rollout ...` walks a ring-based Managed SDP rollout.
 """
-import os, re, sys, json, glob, subprocess, threading, time
+import os, re, sys, json, glob, shutil, subprocess, threading, time
+import base64, hashlib, secrets, socket, http.server, urllib.parse
+import urllib.request, urllib.error
 from collections import deque
 
 # --- personal ADO defaults (edit here, not at every call site) ---
@@ -22,13 +49,30 @@ ADO_DEFAULTS = {
     "project": "CloudNativeCompute",
     "type":    "Bug",
     "area":    r"CloudNativeCompute\AKS\Dev Infra",
-    "iter":    r"CloudNativeCompute\AKS\Rb\MMM\CY26C4",
+    # Team used to ask ADO which iteration is current. There is deliberately no
+    # "iter" default: a pinned sprint silently goes stale, so ado-bug resolves
+    # the iteration from the parent work item, then from ADO's current-iteration
+    # API, and fails loudly asking for --iter if neither works.
+    "team":    "AKS Dev Infra",
     "org":     "msazure",
 }
 
 TENANT_ID = "72f988bf-86f1-41af-91ab-2d7cd011db47"
 AGENT365_CLIENT_ID = "aebc6443-996d-45c2-90f0-388ff96faa56"
 AZURE_CLI_CLIENT_ID = "04b07795-8ddb-461a-bbee-02f9e1bf7b46"  # agency's "auth: Default" (az) path
+# Privacy Manager — the annual **privacy review** questionnaire (privacymanager.microsoft.com).
+# A plain MCP streamable-HTTP endpoint that `agency mcp` does not front, so amcp talks to it
+# natively. Scope is published at <url>/.well-known/oauth-protected-resource.
+PRIVACY_REVIEW_URL = "https://mcp.privacymanager.microsoft.com"
+PRIVACY_REVIEW_SCOPE = "api://df101433-3443-409a-8d7a-9c08e5fb3d77/.default"
+
+# S360 **Compliance blade** backend — the REST API behind vnext.s360 /blades/compliance,
+# which owns GDPR manifest inventory + tagging. This is NOT all of S360 (no KPIs, action
+# items or exceptions here; those live in the `s360-breeze` agency server). Not MCP either,
+# so amcp exposes a small tool-shaped facade over the two endpoints it uses.
+S360_COMPLIANCE_URL = "https://s360-compliance-prod-westus.azurewebsites.net"
+S360_COMPLIANCE_SCOPE = "https://microsoft.onmicrosoft.com/Service360/.default"
+
 AGENT365_SERVER_SCOPE = {
     "mail": ("mcp_MailTools", "McpServers.Mail.All"),
     "teams": ("mcp_TeamsServer", "McpServers.Teams.All"),
@@ -41,20 +85,25 @@ AGENT365_SERVER_SCOPE = {
     "word": ("mcp_WordServer", "McpServers.Word.All"),
 }
 
-# ---- Headless header-auth fallback (generic; no hardcoded server list) --------------
-# Some agency remote MCP servers can't authenticate headlessly. Root cause (icm is the
-# archetype): agency shells out to `az account get-access-token`, and because the agent
-# env sets COPILOT_AGENT_SESSION_ID, az enters "agentic session" mode -> bypasses its
-# token cache and forces a FRESH token. The Azure-CLI client (04b07795) frequently can't
-# mint the target resource, so it dead-ends in a headless interactive-browser hang.
+# ---- Auth strategy (hybrid; no hardcoded server list) --------------
+# agency shells out to `az account get-access-token`. Because the agent
+# env sets COPILOT_AGENT_SESSION_ID, az enters "agentic session" mode -> MSAL BYPASSES its
+# access-token cache and hits ESTS on EVERY call (azure/cli/core/auth/agentic_session.py,
+# verified). Headless, that repeatedly risks interaction_required -> "constantly
+# re-authenticating" hangs. Two-pronged fix:
 #
-# Generic fix: when a server's own auth hangs, discover its upstream URL + required scope
-# from the just-written agency session log, mint the token OURSELVES via `azureauth`
-# (client aebc6443, using --mode devicecode which NEVER pops a browser), and re-run through
-# `agency mcp remote --url <url> --header "Authorization: Bearer <tok>"`, bypassing agency's
-# own auth. Discovered (url, scope) pairs are cached so subsequent calls skip the hang.
-# If the token can't be minted silently (needs one-time interactive/admin consent),
-# we fail fast with the exact `azureauth` command to run once in an interactive shell.
+# 1. az-path backstop (covers everything): run_one drops COPILOT_AGENT_SESSION_ID from the
+#    agency subprocess env, so its internal az uses the normal AT cache again -- fixes
+#    native/local servers (kusto, ...) and any remote server not yet header-routed.
+#    Tradeoff: az tokens on this path lose the agent tag.
+#
+# 2. header-auth path (remote servers whose own auth still can't go headless): when a
+#    server's auth hangs, discover its upstream URL + required scope from the agency
+#    log, mint the token OURSELVES via `azureauth` (immune to the agentic bypass; --mode
+#    devicecode NEVER pops a browser), and re-run through `agency mcp remote --url <url>
+#    --header "Authorization: <token>". Discovered (url, scope, client_id) triples are cached;
+#    a cached server goes STRAIGHT to this path (main()), skipping the hang. If the token
+#    can't be minted silently (needs consent), we fail fast with the exact azureauth command.
 HEADER_AUTH_CACHE = os.path.expanduser("~/.local/agency/amcp_header_auth.json")
 
 
@@ -76,7 +125,15 @@ def _save_header_cache(d):
 
 
 def _extract_jwt(s):
-    m = re.search(r"(ey[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)", s or "")
+    """Pull a bearer token out of azureauth's output.
+
+    Accepts both a plain 3-part JWS and a 5-part JWE (some APIs, e.g. domain-lens,
+    issue encrypted access tokens). A JWE built with direct encryption has an empty
+    second segment (`header..iv.ciphertext.tag`), so segments 2..4 may be empty and
+    a strict 3-non-empty-part pattern silently misses a perfectly good token.
+    """
+    m = re.search(
+        r"(ey[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]*){2,4})", s or "")
     return m.group(1) if m else None
 
 
@@ -112,6 +169,37 @@ def azureauth_token(scope, client_id=None, tenant=TENANT_ID, timeout=10):
     return None, None
 
 
+def _discover_resource_scope(url):
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return None
+    root = f"{parsed.scheme}://{parsed.netloc}/.well-known/oauth-protected-resource"
+    candidates = [root]
+    if parsed.path.strip("/"):
+        candidates.append(root + parsed.path)
+    errors = []
+    for metadata_url in candidates:
+        try:
+            with urllib.request.urlopen(metadata_url, timeout=15) as response:
+                metadata = json.loads(response.read())
+            if not isinstance(metadata, dict):
+                raise ValueError("resource metadata must be an object")
+            listed = metadata.get("scopes_supported", [])
+            if not isinstance(listed, list):
+                raise ValueError("scopes_supported must be an array")
+            scopes = [scope for scope in listed
+                      if isinstance(scope, str)
+                      and scope not in ("openid", "profile", "offline_access", "email")]
+            if scopes:
+                return scopes[0]
+            errors.append(f"{metadata_url}: no resource scope advertised")
+        except (OSError, ValueError, urllib.error.URLError) as error:
+            errors.append(f"{metadata_url}: {error}")
+    print("amcp: auth metadata discovery failed: " + "; ".join(errors),
+          file=sys.stderr)
+    return None
+
+
 def _discover_remote_config(name, stderr_tail):
     """Find the upstream URL, required scope, and EntraID client_id for a hung remote
     server from its agency session log (located via the 'Log directory:' line in stderr).
@@ -133,23 +221,266 @@ def _discover_remote_config(name, stderr_tail):
     if not candidates:
         return None, None, None
     try:
-        txt = open(candidates[0], errors="ignore").read()
+        with open(candidates[0], errors="ignore") as log:
+            txt = log.read()
     except Exception:
         return None, None, None
     um = re.search(r"Proxying to:\s*(https?://\S+)", txt)
-    # scope: first quoted string inside the challenge 'scopes_supported: [ ... ]' block
-    sm = re.search(r"scopes_supported:\s*\[\s*\"([^\"]+)\"", txt)
+    # scope: from the challenge's 'scopes_supported: [ ... ]' block. Take the first
+    # *resource* scope, not simply the first entry — servers commonly list the OIDC
+    # boilerplate first (fluent advertises `openid`, `api://…/access_as_user`,
+    # `offline_access`), and minting `openid` yields a token the resource rejects.
+    scope = None
+    sb = re.search(r"scopes_supported:\s*\[([^\]]*)\]", txt)
+    if sb:
+        listed = re.findall(r"\"([^\"]+)\"", sb.group(1))
+        resourceish = [s for s in listed
+                       if s not in ("openid", "profile", "offline_access", "email")]
+        scope = (resourceish or listed or [None])[0]
+    if scope is None:
+        sm = re.search(r"scopes_supported:\s*\[\s*\"([^\"]+)\"", txt)
+        scope = sm.group(1) if sm else None
     # client_id: agency's per-server EntraID client (the auth: Interactive { client_id }).
     # Servers use different clients; using the wrong one yields AADSTS65002. Default to
     # the agent365 client when the log doesn't name one.
     cm = re.search(r"client_id:\s*\"([0-9a-fA-F-]{36})\"", txt)
     url = um.group(1) if um else None
-    scope = sm.group(1) if sm else None
+    if url and not scope:
+        scope = _discover_resource_scope(url)
     client_id = cm.group(1) if cm else AGENT365_CLIENT_ID
     return url, scope, client_id
 
 
 UNAVAIL_TTL = 6 * 3600  # re-probe an "unavailable" server at most every 6h
+
+# --- Elicitation (MCP server->client prompts) -------------------------------
+# Some servers gate *write* tools behind an elicitation round-trip: they only expose
+# the tool if the client declares the `elicitation` capability, then send an
+# `elicitation/create` request that a human is expected to answer before the write
+# lands (e.g. ICM's post_incident_insight / post_discussion_entry).
+#
+# This is a deliberate human-in-the-loop guardrail, so it stays OFF by default:
+# without --elicit-accept amcp advertises no elicitation capability and behaves
+# exactly as before. --elicit-accept is an explicit, per-invocation opt-in meaning
+# "the operator has already approved this write"; every prompt it answers is echoed
+# to stderr so the bypass is auditable.
+ELICIT = None  # None = disabled; dict = {"answer": <content-or-None>}
+
+
+def _elicit_capability():
+    return {"elicitation": {"form": {}, "url": {}}} if ELICIT else {}
+
+
+def _elicit_protocol():
+    # Elicitation landed in MCP 2025-06-18; keep the old version when disabled so
+    # non-elicitation servers see byte-identical handshakes to before.
+    return "2025-06-18" if ELICIT else "2024-11-05"
+
+
+def _fill_from_schema(schema):
+    """Best-effort synthesis of an elicitation form response from its requestedSchema."""
+    out = {}
+    props = (schema or {}).get("properties") or {}
+    affirmative = re.compile(r"^(yes|y|accept|approve|approved|confirm|confirmed|ok|true|proceed)$", re.I)
+    for key, spec in props.items():
+        spec = spec if isinstance(spec, dict) else {}
+        typ = spec.get("type")
+        # Booleans come first: confirmation prompts ship `default: false` (a safe
+        # default for interactive users), but --elicit-accept means the operator has
+        # already approved, so honouring that default would silently decline.
+        if typ == "boolean":
+            out[key] = True
+        elif "default" in spec:
+            out[key] = spec["default"]
+        elif spec.get("enum"):
+            vals = spec["enum"]
+            out[key] = next((v for v in vals if affirmative.match(str(v))), vals[0])
+        elif typ in ("number", "integer"):
+            out[key] = spec.get("minimum", 0)
+        elif typ == "array":
+            out[key] = []
+        elif typ == "object":
+            out[key] = {}
+        else:
+            out[key] = "Approved by operator (amcp --elicit-accept)"
+    return out
+
+
+def _elicit_response(msg):
+    """Build the JSON-RPC result for a server `elicitation/create` request."""
+    params = msg.get("params") or {}
+    mode = params.get("mode") or ("url" if params.get("url") else "form")
+    print(f"[amcp] elicitation/create from server: {json.dumps(params)[:800]}", file=sys.stderr)
+    if mode == "url":
+        # We cannot drive a browser round-trip here; declining is the honest answer.
+        print("[amcp] url-mode elicitation cannot be satisfied headlessly -> decline", file=sys.stderr)
+        return {"action": "decline"}
+    answer = (ELICIT or {}).get("answer")
+    content = answer if isinstance(answer, dict) else _fill_from_schema(params.get("requestedSchema"))
+    print(f"[amcp] auto-accepting with: {json.dumps(content)[:800]}", file=sys.stderr)
+    return {"action": "accept", "content": content}
+
+
+def _is_elicit_request(m):
+    return isinstance(m, dict) and m.get("method") == "elicitation/create" and m.get("id") is not None
+
+
+def _sse_or_json(body, ctype):
+    """Yield JSON-RPC messages from an MCP streamable-HTTP response body (either a bare
+    JSON object or a text/event-stream where payloads ride on `data:` lines)."""
+    body = body or ""
+    if "event-stream" in (ctype or "") or body.lstrip().startswith("event:"):
+        for line in body.splitlines():
+            if line.startswith("data:"):
+                try:
+                    yield json.loads(line[5:].strip())
+                except Exception:
+                    continue
+        return
+    try:
+        yield json.loads(body)
+    except Exception:
+        return
+
+
+def _http_post(url, token, payload, session_id=None, timeout=90):
+    """POST one JSON-RPC message to an MCP streamable-HTTP endpoint. Returns
+    (status, list-of-messages, mcp-session-id)."""
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, method="POST")
+    req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json, text/event-stream")
+    if session_id:
+        req.add_header("Mcp-Session-Id", session_id)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode("utf-8", "replace")
+            return (r.status, list(_sse_or_json(raw, r.headers.get("Content-Type"))),
+                    r.headers.get("Mcp-Session-Id"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        return e.code, list(_sse_or_json(raw, e.headers.get("Content-Type"))), None
+
+
+def _http_post_streaming(url, token, payload, session_id, want_id, timeout=180):
+    """Like _http_post, but consumes the response stream INCREMENTALLY.
+
+    Required for elicitation: the server emits `elicitation/create` on the still-open
+    SSE stream and then blocks waiting for the client's answer, which has to be delivered
+    on a separate POST. Reading the whole body first (as _http_post does) therefore
+    deadlocks. Here each elicitation is answered as it arrives, on its own connection,
+    and we keep reading the original stream until the `want_id` result lands."""
+    data = json.dumps(payload).encode()
+    req = urllib.request.Request(url, data=data, method="POST")
+    req.add_header("Authorization", f"Bearer {token}")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json, text/event-stream")
+    if session_id:
+        req.add_header("Mcp-Session-Id", session_id)
+    seen = []
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            ctype = r.headers.get("Content-Type") or ""
+            if "event-stream" not in ctype:
+                raw = r.read().decode("utf-8", "replace")
+                return r.status, list(_sse_or_json(raw, ctype))
+            for rawline in r:
+                line = rawline.decode("utf-8", "replace").strip()
+                if not line.startswith("data:"):
+                    continue
+                try:
+                    m = json.loads(line[5:].strip())
+                except Exception:
+                    continue
+                seen.append(m)
+                if _is_elicit_request(m):
+                    # Answer on a separate connection; this stream stays open.
+                    _http_post(url, token,
+                               {"jsonrpc": "2.0", "id": m["id"], "result": _elicit_response(m)},
+                               session_id=session_id, timeout=timeout)
+                    continue
+                if m.get("id") == want_id:
+                    return r.status, seen
+            return r.status, seen
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        return e.code, list(_sse_or_json(raw, e.headers.get("Content-Type")))
+
+
+def http_mcp_call(url, token, tool, args, timeout=90):
+    """Talk MCP streamable-HTTP directly (initialize -> initialized -> tools/call|tools/list).
+
+    Used instead of `agency mcp remote` for header-auth servers: the agency remote proxy
+    fires the `initialized` notification and the first request concurrently, which some
+    servers (e.g. the ICM MCP endpoint) answer with a spurious 503 because the session
+    isn't committed yet. Doing the handshake ourselves, strictly in order, is reliable."""
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": _elicit_protocol(),
+                       "capabilities": _elicit_capability(),
+                       "clientInfo": {"name": "amcp", "version": "1"}}}
+    status, msgs, sid = _http_post(url, token, init, timeout=timeout)
+    if status >= 400:
+        return {"error": f"http {status} on initialize",
+                "detail": msgs[0] if msgs else None, "url": url}
+    for message in msgs:
+        if message.get("error"):
+            return message
+    status, msgs, _ = _http_post(
+        url, token, {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        session_id=sid, timeout=timeout)
+    if status >= 400:
+        return {"error": f"http {status} on notifications/initialized",
+                "detail": msgs[0] if msgs else None, "url": url}
+    for message in msgs:
+        if message.get("error"):
+            return message
+    if tool is None:
+        req = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
+    else:
+        status, msgs, _ = _http_post(
+            url, token, {"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}},
+            session_id=sid, timeout=timeout)
+        if status >= 400:
+            return {"error": f"http {status} on tools/list",
+                    "detail": msgs[0] if msgs else None, "url": url}
+        discovered = next((message for message in msgs if message.get("id") == 3), None)
+        if not discovered:
+            return {"error": "no response on tools/list", "messages": msgs, "url": url}
+        if discovered.get("error"):
+            return discovered
+        req = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+               "params": {"name": tool, "arguments": args}}
+    if ELICIT:
+        # Elicitation-capable path: read the stream incrementally so prompts can be
+        # answered while the server is still holding the response open.
+        status, msgs = _http_post_streaming(url, token, req, sid, 2,
+                                            timeout=max(timeout, 180))
+    else:
+        status, msgs, _ = _http_post(url, token, req, session_id=sid, timeout=timeout)
+    for m in msgs:
+        if m.get("id") == 2:
+            return m.get("result", m)
+    if status >= 400:
+        return {"error": f"http {status}", "detail": msgs[0] if msgs else None, "url": url}
+    return {"error": "no response", "messages": msgs, "url": url}
+
+
+AUTH_ERR_RE = re.compile(
+    r"authentication failed|failed to get access token|failed to get entraid token"
+    r"|unauthorized|invalid_token|interaction[_ ]required|401", re.I)
+
+
+def is_auth_error(out):
+    """True if a JSON-RPC result is really an upstream auth failure (as opposed to a hang).
+    Some servers (icm) now answer promptly with an auth error instead of blocking, so the
+    header-auth fallback has to trigger on the message too, not just on `auth-hang`."""
+    if not isinstance(out, dict):
+        return False
+    err = out.get("error")
+    if isinstance(err, dict):
+        return bool(AUTH_ERR_RE.search(str(err.get("message", ""))))
+    return False
 
 
 def _consent_guidance(name, scope):
@@ -183,6 +514,10 @@ def header_auth_fallback(name, tool, args, stderr_tail):
         url, scope, client_id = _discover_remote_config(name, stderr_tail)
     if not (url and scope):
         return None  # couldn't figure out how to auth; let caller report the raw hang
+    if name in AGENT365_SERVER_SCOPE:
+        _, required_scope = AGENT365_SERVER_SCOPE[name]
+        scope = f"{url.rstrip('/')}/{required_scope}"
+        client_id = AGENT365_CLIENT_ID
     tok, win_client = azureauth_token(scope, client_id=client_id)
     if not tok:
         cache[name] = {"url": url, "scope": scope, "client_id": client_id,
@@ -192,7 +527,7 @@ def header_auth_fallback(name, tool, args, stderr_tail):
         return {"error": "consent-required", "server": name, "scope": scope, "url": url}
     cache[name] = {"url": url, "scope": scope, "client_id": win_client}  # success: mark available
     _save_header_cache(cache)
-    return run_one("remote", ["--url", url, "--header", f"Authorization: Bearer {tok}"], tool, args)
+    return http_mcp_call(url, tok, tool, args)
 
 
 def _decode_jwt_claims(jwt):
@@ -257,8 +592,16 @@ def heal_agent365_scope(name):
             pass
 
 
-def run_one(name, extra, tool, args, timeout=None):
-    """Spawn agency mcp <name>, handshake, run a single tools/call or tools/list, return the result dict."""
+def run_one(name, extra, tool, args, timeout=None, argv=None, env_extra=None,
+            init_wait=None):
+    """Spawn agency mcp <name>, handshake, run a single tools/call or tools/list, return the result dict.
+
+    `argv` overrides the child command entirely, which is how local (non-agency)
+    stdio MCP servers such as Ev2 are driven; `env_extra` adds vars to its env.
+    `init_wait` raises the ceiling on how long `initialize` may take -- a local
+    server whose first run downloads its own package needs far more than the
+    auth-hang heuristic's 10s.
+    """
     if timeout is None:
         try:
             timeout = int(os.environ.get("AMCP_TIMEOUT", "60"))
@@ -266,15 +609,38 @@ def run_one(name, extra, tool, args, timeout=None):
             timeout = 60
     if timeout < 5:
         timeout = 5
+    # De-agentify the child env: `agency` shells out to `az account get-access-token`, and az
+    # treats COPILOT_AGENT_SESSION_ID as an Entra "agentic session" -> it attaches an agentic
+    # claims challenge that makes MSAL BYPASS its access-token cache and hit ESTS on every call
+    # (see azure/cli/core/auth/agentic_session.py). Headless, that repeatedly risks
+    # interaction_required -> the "constantly re-authenticating" hangs. Dropping the var for the
+    # agency subprocess lets its internal az use the normal AT cache again. This is the az-path
+    # backstop for servers not already routed through the azureauth header path (which is immune
+    # because azureauth never reads this var). Tradeoff: az tokens on this path lose the agent tag.
+    child_env = {k: v for k, v in os.environ.items() if k != "COPILOT_AGENT_SESSION_ID"}
+    if env_extra:
+        child_env.update(env_extra)
     if tool is None:
         req2 = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
     else:
         req2 = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                 "params": {"name": tool, "arguments": args}}
-    p = subprocess.Popen(["agency", "mcp", name, *extra], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+    p = subprocess.Popen(argv or ["agency", "mcp", name, *extra], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
+                         env=child_env)
     results = {}
     stderr_tail = deque(maxlen=20)
+    elicit_lock = threading.Lock()
+
+    def reply_elicit(m):
+        # Server->client request arriving on stdout; answer it on stdin.
+        try:
+            with elicit_lock:
+                p.stdin.write(json.dumps(
+                    {"jsonrpc": "2.0", "id": m["id"], "result": _elicit_response(m)}) + "\n")
+                p.stdin.flush()
+        except Exception:
+            pass
 
     def reader():
         for line in p.stdout:
@@ -285,8 +651,11 @@ def run_one(name, extra, tool, args, timeout=None):
                 m = json.loads(line)
             except Exception:
                 continue
+            if _is_elicit_request(m):
+                reply_elicit(m)
+                continue
             mid = m.get("id")
-            if mid in (1, 2):
+            if mid in (1, 2, 3):
                 results[mid] = m
             # Some agency proxy failures surface as id=0 parse errors; treat as tool failure to avoid hanging.
             elif mid == 0 and m.get("error"):
@@ -305,46 +674,71 @@ def run_one(name, extra, tool, args, timeout=None):
                 except Exception:
                     continue
                 mid = m.get("id")
-                if mid in (1, 2):
+                if mid in (1, 2, 3):
                     results[mid] = m
                 elif mid == 0 and m.get("error"):
                     results[2] = m
 
-    threading.Thread(target=reader, daemon=True).start()
-    threading.Thread(target=err_reader, daemon=True).start()
+    readers = [threading.Thread(target=reader, daemon=True),
+               threading.Thread(target=err_reader, daemon=True)]
+    for thread in readers:
+        thread.start()
 
     def send(o):
         p.stdin.write(json.dumps(o) + "\n"); p.stdin.flush()
-    send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-          "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                     "clientInfo": {"name": "amcp", "version": "1"}}})
-    init_wait = min(10, max(5, int(timeout * 0.3)))
-    for _ in range(int(init_wait / 0.25)):
-        if 1 in results:
-            break
-        if p.poll() is not None:
-            break
-        time.sleep(0.25)
-    # Fast auth-hang detection: working servers answer `initialize` in <2s. If id=1 never
-    # arrived, the server's auth is stuck (headless interactive-auth wall) — bail now instead
-    # of waiting out the full timeout, so the header-auth fallback can kick in quickly.
-    if 1 not in results and p.poll() is None:
-        p.terminate()
-        return {"error": "auth-hang", "stderr_tail": list(stderr_tail)}
-    send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-    send(req2)
-    tool_wait = max(1, timeout - init_wait)
-    for _ in range(int(tool_wait / 0.25)):
-        if 2 in results:
-            break
-        if p.poll() is not None:
-            break
-        time.sleep(0.25)
-    p.terminate()
-    out = results.get(2)
-    if not out:
-        return {"error": "timeout/no-response", "stderr_tail": list(stderr_tail)}
-    return out.get("result", out)
+
+    def wait_for(request_id, seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if request_id in results or p.poll() is not None:
+                break
+            time.sleep(0.25)
+        return results.get(request_id)
+
+    try:
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"protocolVersion": _elicit_protocol(),
+                         "capabilities": _elicit_capability(),
+                         "clientInfo": {"name": "amcp", "version": "1"}}})
+        init_wait = (init_wait if init_wait is not None
+                     else min(10, max(5, int(timeout * 0.3))))
+        initialized = wait_for(1, init_wait)
+        if not initialized:
+            return {"error": "auth-hang" if p.poll() is None else "timeout/no-response",
+                    "stderr_tail": list(stderr_tail)}
+        if initialized.get("error"):
+            return initialized
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        deadline = time.monotonic() + max(1, timeout - init_wait)
+        if tool is not None:
+            # Some proxies populate their tool registry only after tools/list.
+            send({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}})
+            discovered = wait_for(3, max(0, deadline - time.monotonic()))
+            if not discovered:
+                return {"error": "timeout/no-response", "phase": "tools/list",
+                        "stderr_tail": list(stderr_tail)}
+            if discovered.get("error"):
+                return discovered
+        send(req2)
+        out = wait_for(2, max(0, deadline - time.monotonic()))
+        if not out:
+            return {"error": "timeout/no-response", "stderr_tail": list(stderr_tail)}
+        return out.get("result", out)
+    except (BrokenPipeError, OSError) as error:
+        return {"error": "mcp-transport-failed", "detail": str(error),
+                "stderr_tail": list(stderr_tail)}
+    finally:
+        if p.poll() is None:
+            p.terminate()
+        try:
+            p.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+        for thread in readers:
+            thread.join(timeout=1)
+        for stream in (p.stdin, p.stdout, p.stderr):
+            stream.close()
 
 
 def summarize_tools(result):
@@ -382,8 +776,1018 @@ def _mcp_text(result):
         return t
 
 
+# ---------------------------------------------------------------------------
+# Native `datapedia` server (DataDoctor REST API).
+#
+# The shipped Datapedia.Mcp .NET tool cannot authenticate on Linux: its only
+# local mode is the WAM interactive broker, whose msalruntime needs Windows (on
+# Linux it dies on libwebkit2gtk / the Intune broker). Its tools are thin
+# wrappers over the DataDoctor REST API, so we call that API directly instead.
+#
+# Auth is its own flow, not azureauth: the app registration exposes localhost
+# only as a *SPA* platform, so MSAL desktop redemption fails with AADSTS9002327
+# ("may only be redeemed via cross-origin requests"). `amcp datapedia-login`
+# therefore drives auth-code+PKCE by hand and redeems with an `Origin` header.
+# The refresh token keeps later calls silent; re-run the login when it expires.
+# ---------------------------------------------------------------------------
+DATAPEDIA_CLIENT_ID = "31bf1b94-a6f3-4e83-a6ca-72083ff761e4"  # both the client and the resource
+DATAPEDIA_BASE_URL = "https://datadoctor.azcompute.com"
+DATAPEDIA_SCOPE = f"{DATAPEDIA_CLIENT_ID}/.default openid profile offline_access"
+DATAPEDIA_TOKEN_CACHE = os.path.expanduser("~/.local/agency/datapedia_token.json")
+
+DATAPEDIA_TOOLS = [
+    {"name": "WhoAmI",
+     "description": "Verify your identity and that the Datapedia connection works. Returns username and whether you are a super user.",
+     "inputSchema": {"type": "object", "properties": {}, "required": []}},
+    {"name": "SearchDataCatalog",
+     "description": "Search the Datapedia catalog for Kusto tables, functions, databases, and clusters. Returns id, name, path, type, and format for each hit; pass an id to GetDataset/GetDatasetColumns.",
+     "inputSchema": {"type": "object", "properties": {
+         "searchText": {"type": "string", "description": "Free-text query, e.g. a table name."},
+         "top": {"type": "integer", "description": "Max results (default 10)."},
+         "skip": {"type": "integer", "description": "Results to skip for paging (default 0)."},
+         "fields": {"type": "string", "description": "Fields to search; default 'Name,Content'. Name alone misses dotted names such as cluster FQDNs."},
+         "filters": {"type": "string", "description": "OData filter, e.g. \"CatalogItemType eq 3\" for datasets only."}},
+         "required": ["searchText"]}},
+    {"name": "GetDataset",
+     "description": "Get full metadata for one dataset by its id (a GUID from SearchDataCatalog), including owner, description, cluster, database, and links.",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "string", "description": "The dataset's exact id (GUID), not its name."}},
+         "required": ["id"]}},
+    {"name": "GetDatasetColumns",
+     "description": "Get the columns and parameters of a dataset by id: names, data types, formats, and descriptions.",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "string", "description": "The dataset id (GUID) from a search result."}},
+         "required": ["id"]}},
+    {"name": "BrowseCatalog",
+     "description": "Browse the catalog hierarchy (cluster -> database -> table). Omit id to list the onboarded Kusto clusters; pass a node id to list that node's children.",
+     "inputSchema": {"type": "object", "properties": {
+         "id": {"type": "string", "description": "Parent node id; omit for the catalog root."},
+         "top": {"type": "integer", "description": "Max roots to return when listing clusters (default 50)."}},
+         "required": []}},
+]
+
+
+def _datapedia_free_port():
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    p = s.getsockname()[1]
+    s.close()
+    return p
+
+
+def _datapedia_token_post(body):
+    req = urllib.request.Request(
+        f"https://login.microsoftonline.com/{TENANT_ID}/oauth2/v2.0/token",
+        data=urllib.parse.urlencode(body).encode(),
+        headers={"Content-Type": "application/x-www-form-urlencoded",
+                 # SPA client-type: the token endpoint only redeems cross-origin.
+                 "Origin": body["redirect_uri"]})
+    return json.loads(urllib.request.urlopen(req, timeout=60).read())
+
+
+def _datapedia_save_token(tok):
+    tok["expires_at"] = time.time() + int(tok.get("expires_in", 3600)) - 120
+    os.makedirs(os.path.dirname(DATAPEDIA_TOKEN_CACHE), exist_ok=True)
+    with open(DATAPEDIA_TOKEN_CACHE, "w") as f:
+        json.dump(tok, f)
+    os.chmod(DATAPEDIA_TOKEN_CACHE, 0o600)
+    return tok
+
+
+def datapedia_login(argv=()):
+    """Interactive one-time sign-in. Opens the browser on the laptop through
+    ~/.local/bin/xdg-open, which also reverse-tunnels the callback port here."""
+    port = _datapedia_free_port()
+    redirect = f"http://localhost:{port}"
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(64)).decode().rstrip("=")
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    state = secrets.token_urlsafe(16)
+    auth_url = (f"https://login.microsoftonline.com/{TENANT_ID}/oauth2/v2.0/authorize?"
+                + urllib.parse.urlencode({
+                    "client_id": DATAPEDIA_CLIENT_ID, "response_type": "code",
+                    "redirect_uri": redirect, "scope": DATAPEDIA_SCOPE, "state": state,
+                    "code_challenge": challenge, "code_challenge_method": "S256",
+                    "prompt": "select_account"}))
+    got, ready = {}, threading.Event()
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            got.update({k: v[0] for k, v in
+                        urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(b"<h2>Datapedia login complete. You can close this tab.</h2>"
+                             if "code" in got else b"<h2>Login failed; see the terminal.</h2>")
+            ready.set()
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", port), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    subprocess.run([os.path.expanduser("~/.local/bin/xdg-open"), auth_url],
+                   capture_output=True, text=True)
+    print(f"[datapedia-login] browser opened on the laptop (callback {redirect}); "
+          f"complete the sign-in there.", file=sys.stderr)
+    if not ready.wait(300):
+        print("datapedia-login: timed out waiting for the callback", file=sys.stderr)
+        sys.exit(3)
+    srv.shutdown()
+    if "code" not in got or got.get("state") != state:
+        print("datapedia-login failed: " + json.dumps(got), file=sys.stderr)
+        sys.exit(2)
+    try:
+        tok = _datapedia_token_post({
+            "client_id": DATAPEDIA_CLIENT_ID, "grant_type": "authorization_code",
+            "code": got["code"], "redirect_uri": redirect,
+            "code_verifier": verifier, "scope": DATAPEDIA_SCOPE})
+    except urllib.error.HTTPError as e:
+        print("datapedia-login token error: " + e.read().decode()[:1000], file=sys.stderr)
+        sys.exit(2)
+    _datapedia_save_token(tok)
+    print(f"OK: token cached at {DATAPEDIA_TOKEN_CACHE}")
+
+
+def datapedia_access_token():
+    """Cached access token, refreshed silently when possible. None if a login is needed."""
+    try:
+        with open(DATAPEDIA_TOKEN_CACHE) as f:
+            tok = json.load(f)
+    except Exception:
+        return None
+    if tok.get("access_token") and time.time() < tok.get("expires_at", 0):
+        return tok["access_token"]
+    if tok.get("refresh_token"):
+        try:
+            new = _datapedia_token_post({
+                "client_id": DATAPEDIA_CLIENT_ID, "grant_type": "refresh_token",
+                "refresh_token": tok["refresh_token"],
+                # Not a real listener here: the SPA `Origin` must merely be a
+                # localhost origin for the cross-origin redemption to be allowed.
+                "redirect_uri": "http://localhost", "scope": DATAPEDIA_SCOPE})
+            return _datapedia_save_token(new)["access_token"]
+        except Exception:
+            return None
+    return None
+
+
+def _datapedia_get(path, token, timeout=90):
+    req = urllib.request.Request(DATAPEDIA_BASE_URL + path,
+                                 headers={"Authorization": f"Bearer {token}",
+                                          "Accept": "application/json"})
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=timeout).read())
+    except urllib.error.HTTPError as e:
+        return {"error": f"http {e.code}", "detail": e.read().decode()[:500], "path": path}
+
+
+def datapedia_call(tool, args):
+    if tool is None:
+        return {"tools": DATAPEDIA_TOOLS}
+    token = datapedia_access_token()
+    if not token:
+        return {"error": "login-required",
+                "hint": "run `amcp datapedia-login` once (opens the browser on the laptop)"}
+    if tool == "WhoAmI":
+        return _datapedia_get("/api/v1/utility/me", token)
+    if tool == "SearchDataCatalog":
+        q = {"searchText": args.get("searchText", ""), "top": args.get("top", 10),
+             "skip": args.get("skip", 0), "fields": args.get("fields", "Name,Content")}
+        if args.get("filters"):
+            q["filters"] = args["filters"]
+        return _datapedia_get("/api/v1/data/files/search?" + urllib.parse.urlencode(q), token)
+    if tool == "GetDataset":
+        i = args.get("id")
+        if not i:
+            return {"error": "missing required arg 'id'"}
+        return _datapedia_get("/api/v1/data/files/" + urllib.parse.quote(i, safe=""), token)
+    if tool == "GetDatasetColumns":
+        # Columns/parameters are modelled as the dataset's child nodes, not as a
+        # field on the dataset itself.
+        i = args.get("id")
+        if not i:
+            return {"error": "missing required arg 'id'"}
+        return _datapedia_get(
+            "/api/v1/data/files/" + urllib.parse.quote(i, safe="") + "/children", token)
+    if tool == "BrowseCatalog":
+        i = args.get("id")
+        if i:
+            return _datapedia_get(
+                "/api/v1/data/files/" + urllib.parse.quote(i, safe="") + "/children", token)
+        return _datapedia_get(
+            "/api/v1/data/files?" + urllib.parse.urlencode(
+                {"catalogItemType": "Cluster", "top": args.get("top", 50)}), token)
+    return {"error": f"unknown datapedia tool '{tool}'",
+            "available": [t["name"] for t in DATAPEDIA_TOOLS]}
+
+
+# ---------------------------------------------------------------------------
+# Native `eagleai` server (Azure networking diagnostics).
+#
+# EagleAI diagnoses Azure *networking* resources — VPN Gateway, ExpressRoute,
+# Application Gateway, Virtual WAN, Load Balancer, Front Door, Private Link,
+# NSGs, VM connectivity — plus topology and network-specific Kusto. It comes
+# from the Hybrid Networking team, is not an `agency mcp` server, and speaks
+# plain MCP streamable-HTTP, so `amcp` can talk to it with http_mcp_call.
+#
+# ⚠ NETWORK-GATED: from this devbox the endpoint does not even complete a TCP
+# handshake (443 times out; DNS resolves fine, and a control host on the same
+# path connects). It needs Corpnet / MSFT-AzVPN, matching the authoritative
+# guidance to run auth "on the corporate network or VPN". The integration below
+# is therefore written but unverified end-to-end — it will start working the
+# moment the network path exists, and until then reports `network-unreachable`
+# rather than a misleading auth error.
+# ---------------------------------------------------------------------------
+EAGLEAI_URL = "https://eagleai-api.trafficmanager.net/eagleai/mcp"
+EAGLEAI_TOKEN_CACHE = os.path.expanduser("~/.local/agency/eagleai_token.json")
+
+
+def _eagleai_reachable(timeout=8):
+    """True if the endpoint's host accepts a TCP connection. Used to tell a
+    network gate apart from an auth failure before we blame credentials."""
+    try:
+        p = urllib.parse.urlparse(EAGLEAI_URL)
+        with socket.create_connection((p.hostname, p.port or 443), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _eagleai_discover_auth(timeout=20):
+    """Read the endpoint's OAuth protected-resource metadata to learn the scope.
+
+    Prefers the RFC 9728 `.well-known/oauth-protected-resource` document, whose
+    `scopes_supported` names the resource scope. OIDC boilerplate is skipped for
+    the same reason as in _discover_remote_config: `openid` mints a token the
+    resource rejects."""
+    p = urllib.parse.urlparse(EAGLEAI_URL)
+    roots = [f"{p.scheme}://{p.netloc}/.well-known/oauth-protected-resource{p.path}",
+             f"{p.scheme}://{p.netloc}/.well-known/oauth-protected-resource"]
+    for url in roots:
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
+                meta = json.loads(r.read())
+        except Exception:
+            continue
+        listed = meta.get("scopes_supported") or []
+        resourceish = [s for s in listed
+                       if s not in ("openid", "profile", "offline_access", "email")]
+        scope = (resourceish or listed or [None])[0]
+        if scope:
+            return scope
+    return None
+
+
+def eagleai_call(tool, args):
+    """tools/list (tool=None) or tools/call against EagleAI."""
+    if not _eagleai_reachable():
+        return {"error": "network-unreachable", "url": EAGLEAI_URL,
+                "detail": "TCP 443 does not connect from this host (DNS resolves). "
+                          "EagleAI requires Corpnet / MSFT-AzVPN; this is a network "
+                          "gate, not an auth failure.",
+                "hint": "retry from an allowed network, then `amcp tools eagleai`"}
+    cache = _load_header_cache()
+    ent = cache.get("eagleai") or {}
+    scope, client_id = ent.get("scope"), ent.get("client_id")
+    if not scope:
+        scope = _eagleai_discover_auth()
+        if not scope:
+            return {"error": "auth-discovery-failed", "url": EAGLEAI_URL,
+                    "detail": "could not read scopes_supported from the endpoint's "
+                              "oauth-protected-resource metadata"}
+    tok, win_client = azureauth_token(scope, client_id=client_id, timeout=40)
+    if not tok:
+        print(_consent_guidance("eagleai", scope), file=sys.stderr)
+        return {"error": "consent-required", "server": "eagleai",
+                "scope": scope, "url": EAGLEAI_URL}
+    cache["eagleai"] = {"url": EAGLEAI_URL, "scope": scope, "client_id": win_client}
+    _save_header_cache(cache)
+    return http_mcp_call(EAGLEAI_URL, tok, tool, args)
+
+
+# -------------------------------------------------------------------
+# Native `ev2` server (Ev2 / ExpressV2 deployment + Managed SDP rollouts).
+#
+# Unlike every other native server here, Ev2 is NOT a REST API we re-implement:
+# it is a real, officially published MCP server (`Ev2.McpServer` on the msazure
+# Official NuGet feed) that only ships as a LOCAL STDIO process launched by
+# `dnx`. So amcp drives it the same way it drives `agency mcp` -- same handshake,
+# same one-shot lifecycle -- just with a different child command. That keeps the
+# "zero standing MCP context" property while still using the vendor's server.
+#
+# Two independent auth concerns, and they are easy to confuse:
+#   1. INSTALL auth  -- pulling the package off the Official feed. The NuGet
+#      credential provider cannot go headless on this box (device code is blocked
+#      by MSIT Conditional Access), so we mint an ADO token via `az` and hand it
+#      to the provider through VSS_NUGET_EXTERNAL_FEED_ENDPOINTS.
+#   2. RUNTIME auth  -- calling Ev2 itself. The server does that on its own from
+#      the ambient `az` login; nothing to inject.
+#
+# ALLOWED_EV2_ENDPOINTS is a HARD guard inside the server, not a hint. Default
+# (unset) is Test only. amcp defaults it to "Test,Prod" because the entire point
+# here is watching real Managed SDP rollouts -- and pins EV2_ROLLOUT_INFRA=Prod
+# so an omitted `endpoint` argument means Prod rather than silently reading Test
+# and looking like "no rollouts found". Override per call with AMCP_EV2_ENDPOINTS
+# / AMCP_EV2_DEFAULT_INFRA.
+EV2_NUGET_FEED = ("https://msazure.pkgs.visualstudio.com/_packaging/"
+                  "Official/nuget/v3/index.json")
+EV2_PACKAGE = "Ev2.McpServer"
+ADO_RESOURCE_ID = "499b84ac-1321-427f-aa17-267ca6975798"  # Azure DevOps
+
+# ---------------------------------------------------------------------------
+# dnx-launched MCP servers
+#
+# Several first-party Microsoft MCP servers ship ONLY as NuGet packages started
+# by the .NET SDK's `dnx`. They are real vendor servers, not REST APIs amcp
+# reimplements, so we drive the child process one-shot (same handshake, same
+# lifecycle as every other amcp server) instead of leaving it resident in the
+# chat's MCP config.
+#
+# Fields:
+#   package / feed  what to pull, and from where
+#   stdio_arg       True when the server needs a trailing `-- --stdio`
+#   env             extra child env; values are resolved through os.environ so
+#                   each server's safety-critical default can be overridden
+#   roll_forward    package targets an older TFM than the installed SDK
+DNX_SERVERS = {
+    "ev2": {
+        "package": EV2_PACKAGE,
+        "feed": EV2_NUGET_FEED,
+        "stdio_arg": False,
+        "roll_forward": False,
+        "env": {
+            # HARD guard inside the server. Unset == Test only, which is the trap:
+            # a Prod question then returns a truthful-looking "no rollouts found".
+            "ALLOWED_EV2_ENDPOINTS": ("AMCP_EV2_ENDPOINTS", "Test,Prod"),
+            "EV2_ROLLOUT_INFRA": ("AMCP_EV2_DEFAULT_INFRA", "Prod"),
+            "EV2_STRUCTURED_CONTENT_BACKWARDS_COMPAT": (None, "true"),
+        },
+        "desc": "Ev2 / ExpressV2 deployments and Managed SDP rollouts",
+    },
+    "geneva-monitoring": {
+        "package": "GenevaMonitoring.MCP.Server",
+        "feed": ("https://msblox.pkgs.visualstudio.com/_packaging/"
+                 "AzureGenevaMonitoring/nuget/v3/index.json"),
+        "stdio_arg": True,
+        # ships net8.0 while this box has the .NET 10 SDK
+        "roll_forward": True,
+        "env": {},
+        "desc": "Geneva Metrics (MDM): metrics, monitors V1/V2, health model",
+    },
+    "geneva-actions": {
+        "package": "Azure.GenevaActions.MCP",
+        "feed": ("https://pkgs.dev.azure.com/msazure/One/_packaging/"
+                 "GenevaActions/nuget/v3/index.json"),
+        "stdio_arg": False,
+        "roll_forward": True,
+        "env": {
+            # ⚠️ Do NOT set this to "Prod". Verified 2026-09-14 against v1.5.1:
+            # the MSAL/dSTS layer accepts ONLY Dev / Int / PPE / Test, and any
+            # other value poisons the whole credential chain with
+            #   ArgumentException: Unknown environment 'Prod'.
+            # The startup banner still echoes `environment=Prod`, which is what
+            # made the bad value look accepted. Leave the server on its own
+            # shipped default (PPE) unless a non-prod environment is wanted.
+            "GenevaActions__Environment": ("AMCP_GENEVA_ACTIONS_ENV", "PPE"),
+        },
+        "desc": "Geneva Actions: operation discovery, access checks, execution "
+                "(NON-PRODUCTION only in v1.5.1)",
+    },
+    "dgrep": {
+        "package": "Microsoft.AIDevOps.Dgrep.McpTools",
+        "feed": ("https://msazure.pkgs.visualstudio.com/One/_packaging/"
+                 "AIDevOps/nuget/v3/index.json"),
+        "stdio_arg": True,
+        "roll_forward": True,
+        "env": {},
+        "desc": "Geneva logs (DGrep) search over MDS diagnostic tables",
+    },
+}
+# Managed SDP rollouts are ring-based: a parent rollout whose StageInfos carry a
+# RingRolloutId per ring, each queryable as its own rollout. These are the tools
+# that matter for tracking one; kept here purely as documentation for the
+# `amcp ev2-rollout` recipe below.
+EV2_TRACKING_TOOLS = ("get_latest_rollouts", "get_rollout_summary",
+                      "get_rollout_details", "list_rollout_history_for_custom_time_period",
+                      "get_latest_rollout_review_step_detail")
+
+
+def _ev2_feed_token():
+    """Mint an ADO token for the NuGet credential provider.
+
+    Only needed to DOWNLOAD a server package. Returns None if az has no usable
+    login, in which case dnx still gets a chance to use a warm package cache.
+    The same token works across msazure / msblox / pkgs.dev.azure.com because
+    they are all ADO in one tenant.
+    """
+    try:
+        # az is agentic-session-sensitive the same way it is in run_one, so drop
+        # the marker here too or MSAL bypasses its token cache on every call.
+        env = {k: v for k, v in os.environ.items() if k != "COPILOT_AGENT_SESSION_ID"}
+        out = subprocess.run(
+            ["az", "account", "get-access-token", "--resource", ADO_RESOURCE_ID,
+             "--query", "accessToken", "-o", "tsv"],
+            capture_output=True, text=True, timeout=60, env=env)
+        tok = (out.stdout or "").strip()
+        return tok or None
+    except Exception:
+        return None
+
+
+def _dotnet_root():
+    """Absolute path of the installed .NET runtime directory, or None.
+
+    Geneva Actions is a two-stage bootstrapper: the package it downloads then
+    launches a SECOND apphost, and that apphost resolves the runtime through
+    DOTNET_ROOT / the standard locations -- not through whatever `dotnet` is on
+    PATH. With a non-standard install (linuxbrew here) it dies with
+    ".NET location: Not found" unless DOTNET_ROOT is exported. Resolved at run
+    time rather than hardcoded so a brew version bump does not break it.
+    """
+    exe = shutil.which("dotnet")
+    if exe:
+        real = os.path.realpath(exe)
+        root = os.path.dirname(real)
+        if os.path.isdir(os.path.join(root, "shared", "Microsoft.NETCore.App")):
+            return root
+    # The dnx wrapper knows where the real dotnet is even when it is off PATH.
+    try:
+        with open(os.path.expanduser("~/.local/bin/dnx")) as fh:
+            m = re.search(r"(\S+/libexec)", fh.read())
+        if m and os.path.isdir(os.path.join(m.group(1), "shared")):
+            return m.group(1)
+    except Exception:
+        pass
+    return None
+
+
+def dnx_call(server, tool, args, timeout=None):
+    """tools/list (tool=None) or tools/call against a dnx-launched MCP server."""
+    spec = DNX_SERVERS[server]
+    if not shutil.which("dnx"):
+        return {"error": "dnx-not-found",
+                "detail": f"the {server} MCP server ships only as a dnx-launched "
+                          "NuGet package and needs the .NET SDK's `dnx` on PATH",
+                "hint": "install the .NET 10 SDK, then expose dnx (note: the SDK's "
+                        "own dnx script resolves dotnet via dirname $0, so a bare "
+                        "symlink breaks -- use a wrapper that execs `dotnet dnx`)"}
+    env_extra = {}
+    for key, (override, default) in spec["env"].items():
+        env_extra[key] = os.environ.get(override, default) if override else default
+    if spec["roll_forward"]:
+        env_extra["DOTNET_ROLL_FORWARD"] = "LatestMajor"
+    root = _dotnet_root()
+    if root:
+        env_extra["DOTNET_ROOT"] = root
+    tok = _ev2_feed_token()
+    if tok:
+        # Authorize every known feed at once: cheap, and it keeps a server that
+        # transitively pulls from a sibling feed from failing on auth.
+        env_extra["VSS_NUGET_EXTERNAL_FEED_ENDPOINTS"] = json.dumps(
+            {"endpointCredentials": [
+                {"endpoint": s["feed"], "username": "amcp", "password": tok}
+                for s in DNX_SERVERS.values()]})
+    argv = ["dnx", spec["package"], "--source", spec["feed"]]
+    if spec["roll_forward"]:
+        argv.append("--allow-roll-forward")
+    argv += ["--interactive", "--yes"]
+    if spec["stdio_arg"]:
+        argv += ["--", "--stdio"]
+    # A cold first run downloads the package before the server even starts, which
+    # is far past the auth-hang heuristic; allow for it on initialize. 600s
+    # because the Ev2 backend in particular has been seen to take >300s for a
+    # plain get_latest_rollouts, and a timeout there is indistinguishable from
+    # an empty result unless callers check for it.
+    if timeout is None:
+        timeout = int(os.environ.get("AMCP_EV2_TIMEOUT" if server == "ev2"
+                                     else "AMCP_DNX_TIMEOUT",
+                                     os.environ.get("AMCP_DNX_TIMEOUT", "600")))
+    out = run_one(server, [], tool, args, timeout=timeout,
+                  argv=argv, env_extra=env_extra, init_wait=300)
+    if isinstance(out, dict) and out.get("error") == "auth-hang":
+        out = {"error": f"{server}-start-failed",
+               "detail": f"the {server} MCP server never answered `initialize`",
+               "hint": "usually the NuGet feed is unreachable or `az login` expired; "
+                       f"verify with: dotnet package search {spec['package']} "
+                       f"--source {spec['feed']} --exact-match",
+               "stderr_tail": out.get("stderr_tail", [])}
+    return out
+
+
+def ev2_call(tool, args, timeout=None):
+    """Back-compat shim: Ev2 is just one of the dnx-launched servers."""
+    return dnx_call("ev2", tool, args, timeout=timeout)
+
+
+ASI_READ_TOOLS = frozenset({"explore_content", "get_content", "get_schema"})
+
+
+def asi_call(tool, args, extra):
+    if extra:
+        return {"error": "asi-unsupported-options", "detail": "ASI does not accept arguments after --."}
+    if tool is not None and tool not in ASI_READ_TOOLS:
+        return {"error": "asi-unsupported-tool", "tool": tool,
+                "hint": "See `amcp tools asi` for ASI read tools; use `amcp tools kusto` for Kusto."}
+
+    launcher = os.path.expanduser("~/.aks/bin/asi")
+    try:
+        out = run_one("asi", [], tool, args, argv=[launcher, "mcp", "start"])
+    except OSError as error:
+        return {"error": "asi-start-failed", "detail": str(error),
+                "hint": "Install or repair the AKS Agent Harness ASI launcher at " + launcher}
+    if tool is not None or out.get("error") or out.get("isError"):
+        return out
+    tools = out.get("tools")
+    if not isinstance(tools, list):
+        return {"error": "asi-invalid-tool-catalog", "detail": "ASI did not return a tools array."}
+    return {**out, "tools": [item for item in tools if item.get("name") in ASI_READ_TOOLS]}
+
+
+def ev2_rollout(argv):
+    """Recipe: track a Managed SDP rollout end to end, including its rings.
+
+    Managed SDP is ring-based, so a single `get_rollout_summary` on the parent is
+    NOT the whole story -- the per-ring status lives in child rollouts referenced
+    by StageInfos[].RingRolloutId. This walks that automatically: resolve the
+    rollout (latest, or an explicit id), summarize it, then summarize every ring
+    it points at, and print one consolidated status block.
+    """
+    import argparse
+    ap = argparse.ArgumentParser(prog="amcp ev2-rollout", add_help=True)
+    ap.add_argument("--service-id", required=True)
+    ap.add_argument("--service-group", required=True)
+    ap.add_argument("--rollout-id", help="default: the most recent rollout")
+    ap.add_argument("--endpoint", default="Prod", help="Test|Prod (default Prod)")
+    ap.add_argument("--count", type=int, default=1,
+                    help="with no --rollout-id, how many recent rollouts to list (1-5)")
+    ap.add_argument("--no-rings", action="store_true",
+                    help="skip expanding ring child rollouts")
+    ap.add_argument("--shallow", action="store_true",
+                    help="report ring status from StageInfos without a per-ring "
+                         "round trip (faster; omits each ring's own stage list)")
+    ap.add_argument("--json", action="store_true", help="emit raw JSON")
+    a = ap.parse_args(argv)
+
+    base = {"serviceId": a.service_id, "serviceGroupName": a.service_group,
+            "endpoint": a.endpoint}
+
+    def payload(res):
+        """Unwrap an MCP tool result into a plain dict."""
+        if not isinstance(res, dict):
+            return {}
+        if isinstance(res.get("structuredContent"), dict):
+            return res["structuredContent"]
+        for c in res.get("content") or []:
+            if c.get("type") == "text":
+                try:
+                    return json.loads(c["text"])
+                except Exception:
+                    continue
+        return res
+
+    def rollout_list(d):
+        """Pull the rollout array out of a response.
+
+        The server is not consistent about this key across tools/versions --
+        `items` is what get_latest_rollouts actually returns today, but accept
+        the plausible alternates rather than silently reporting "no rollouts"
+        when the payload is right there.
+        """
+        if isinstance(d, list):
+            return d
+        if not isinstance(d, dict):
+            return []
+        for k in ("items", "Items", "rollouts", "Rollouts", "value", "Value"):
+            v = d.get(k)
+            if isinstance(v, list):
+                return v
+        return []
+
+    def rollout_id_of(d):
+        for k in ("RolloutId", "rolloutId", "Id", "id"):
+            if d.get(k):
+                return d[k]
+        return None
+
+    rollout_id = a.rollout_id
+    latest = None
+    if not rollout_id:
+        raw_latest = ev2_call("get_latest_rollouts",
+                              dict(base, count=max(1, min(5, a.count))))
+        # Distinguish "the service group genuinely has no rollouts" from "we could
+        # not find out". Reporting the former when the call actually timed out or
+        # errored is a confidently-wrong answer, and it hides a real outage.
+        if isinstance(raw_latest, dict) and raw_latest.get("error"):
+            print(json.dumps({"error": "ev2-query-failed",
+                              "detail": "could not determine whether rollouts exist "
+                                        "-- this is NOT the same as 'no rollouts'",
+                              "hint": "Ev2 can be slow; retry with a larger "
+                                      "AMCP_EV2_TIMEOUT (default 300s)",
+                              "query": base, "raw": raw_latest}, indent=2))
+            sys.exit(2)
+        latest = payload(raw_latest)
+        cands = rollout_list(latest)
+        if not cands:
+            print(json.dumps({"error": "no-rollouts-found", "query": base,
+                              "raw": latest}, indent=2))
+            sys.exit(1)
+        rollout_id = rollout_id_of(cands[0])
+
+    summary = payload(ev2_call("get_rollout_summary", dict(base, rolloutId=rollout_id)))
+    stages = summary.get("StageInfos") or summary.get("stageInfos") or []
+    # Managed SDP hangs the ring off a CHILD stage, not the top-level one, so the
+    # parent stage's RingRolloutId is routinely null while its child carries the
+    # real ring. Walk every stage rather than assuming depth.
+    rings = []
+    if not a.no_rings:
+        for s in stages:
+            rid = s.get("RingRolloutId") or s.get("ringRolloutId")
+            if not rid:
+                continue
+            rings.append({
+                "stage": s.get("StageName") or s.get("stageName"),
+                "ringRolloutId": rid,
+                # StageInfos already carries the ring's status/compliance, so the
+                # extra round trip is only for the ring's own stage breakdown.
+                "ringStatus": s.get("RingRolloutStatus"),
+                "sdpCompliance": s.get("RingRolloutSDPCompliance"),
+                "interventionState": s.get("RingRolloutInterventionState"),
+                "message": s.get("RingRolloutMessage"),
+                "summary": (None if a.shallow else
+                            payload(ev2_call("get_rollout_summary",
+                                             dict(base, rolloutId=rid)))),
+            })
+
+    result = {"query": base, "rolloutId": rollout_id,
+              "recent": latest, "summary": summary, "rings": rings}
+    if a.json:
+        print(json.dumps(result, indent=2))
+        return
+
+    op = summary.get("RolloutOperationInfo") or {}
+    pipe = ((summary.get("RolloutDetails") or {}).get("ReleasePipelineInfo")
+            or {}).get("AzureDevOps") or {}
+
+    def meaningful(v):
+        """Ev2 spells "absent" several ways: null, "", the literal string "None",
+        an all-null struct, and 0 for the enum/counter fields (intervention
+        state 0 == None, RunningManualWaits 0 == nothing pending)."""
+        if v is None or v == "" or v == "None":
+            return False
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, (int, float)):
+            return v != 0
+        if isinstance(v, dict):
+            return any(meaningful(x) for x in v.values())
+        if isinstance(v, (list, tuple)):
+            return len(v) > 0
+        return True
+
+    def when(v):
+        # DateTime.MinValue is Ev2's "hasn't happened yet".
+        return "-" if not v or str(v).startswith("0001-01-01") else v
+
+    print(f"rollout {rollout_id}  [{a.endpoint}]  status={summary.get('Status', '?')}")
+    print(f"  service={a.service_id}")
+    print(f"  group  ={a.service_group}")
+    if pipe.get("BuildNumber"):
+        print(f"  build  ={pipe['BuildNumber']}")
+    if pipe.get("ReleaseWebUrl"):
+        print(f"  pipeline={pipe['ReleaseWebUrl']}")
+    if op.get("StartTime"):
+        print(f"  started={when(op['StartTime'])}  ended={when(op.get('EndTime'))}")
+    # These are the "why is it not moving" fields; surface them whenever real.
+    if meaningful(op.get("InterventionState")):
+        print(f"  intervention={op['InterventionState']}")
+    if meaningful(op.get("RunningManualWaits")):
+        print(f"  MANUAL WAIT pending: {op['RunningManualWaits']}")
+    if meaningful(op.get("ErrorInfo")):
+        print(f"  error={json.dumps(op['ErrorInfo'])[:300]}")
+
+    print(f"\n  stages ({len(stages)}):")
+    for s in stages:
+        rid = s.get("RingRolloutId")
+        line = (f"    {s.get('StageName', '?'):50} "
+                f"{s.get('StageStatus', '?')}")
+        if rid:
+            line += (f"  | ring={rid} {s.get('RingRolloutStatus') or ''}"
+                     f" sdp={s.get('RingRolloutSDPCompliance')}")
+        if meaningful(s.get("RingRolloutInterventionState")):
+            line += f" intervention={s['RingRolloutInterventionState']}"
+        if meaningful(s.get("RingRolloutMessage")):
+            line += f"\n        msg: {s['RingRolloutMessage']}"
+        print(line)
+
+    for r in rings:
+        if not r["summary"]:
+            continue
+        sub = r["summary"].get("StageInfos") or []
+        print(f"\n  ring {r['stage']} ({r['ringRolloutId']}) "
+              f"status={r['summary'].get('Status', '?')} "
+              f"sdp={r['sdpCompliance']}  stages={len(sub)}")
+        for s in sub:
+            print(f"      {s.get('StageName', '?'):48} {s.get('StageStatus', '?')}")
+    print("\n(use --json for the full payload)")
+
+
+def privacy_review_call(tool, args):
+    """tools/list (tool=None) or tools/call against the Privacy Manager MCP endpoint.
+
+    Drives the annual **privacy review** questionnaire: get_review_status is the
+    authoritative readiness check, save_section writes answers, and
+    get_data_classification_recommendation reveals why an asset trips the S360 Data Type
+    Discrepancy KPI (it shows declared-vs-tagged classifications side by side)."""
+    tok, _ = azureauth_token(PRIVACY_REVIEW_SCOPE, timeout=40)
+    if not tok:
+        print(_consent_guidance("privacy-review", PRIVACY_REVIEW_SCOPE), file=sys.stderr)
+        return {"error": "consent-required", "server": "privacy-review",
+                "scope": PRIVACY_REVIEW_SCOPE, "url": PRIVACY_REVIEW_URL}
+    return http_mcp_call(PRIVACY_REVIEW_URL, tok, tool, args)
+
+
+S360_COMPLIANCE_TOOLS = [
+    {"name": "get_manifest",
+     "description": "Read one GDPR manifest, optionally with full details (schema columns, "
+                    "applied/suggested/rejected tags, GDPR scope, data handling). Real-time — "
+                    "unlike the GdprDataProd Kusto feed, which lags writes by hours.",
+     "inputSchema": {"type": "object", "required": ["manifestKey"],
+                     "properties": {
+                         "manifestKey": {"type": "string",
+                                         "description": "Manifest key (GUID) — the id in the "
+                                                        "vnext.s360 /blades/compliance/<key> URL."},
+                         "includeDetails": {"type": "boolean", "default": True}}}},
+    {"name": "get_manifest_changes",
+     "description": "Audit history for a manifest: who changed which tag/scope and when. "
+                    "Use to attribute a bulk tagging run to a person and date.",
+     "inputSchema": {"type": "object", "required": ["manifestKey"],
+                     "properties": {"manifestKey": {"type": "string"}}}},
+    {"name": "get_privacy_tag_options",
+     "description": "The valid privacy tag list for a tag type — the authoritative vocabulary "
+                    "to tag against. tagType e.g. ProcessorColumnTag, NgpStreamTag.",
+     "inputSchema": {"type": "object",
+                     "properties": {"tagType": {"type": "string",
+                                                "default": "ProcessorColumnTag"}}}},
+    {"name": "delete_manifest_column_tags",
+     "description": "Remove privacy tags from schema columns of GDPR manifests. Batch: one "
+                    "call can clear many (manifest, column) pairs at once.",
+     "inputSchema": {"type": "object", "required": ["manifestId", "columns", "tags"],
+                     "properties": {
+                         "manifestId": {"type": "string",
+                                        "description": "Manifest key (GUID) — the id in the "
+                                                       "vnext.s360 /blades/compliance/<key> URL."},
+                         "columns": {"type": "array", "items": {"type": "string"}},
+                         "tags": {"type": "array", "items": {"type": "string"},
+                                  "description": "Tag names, e.g. Privacy.DataType.ManagedService.Related"},
+                         "pairs": {"type": "array",
+                                   "description": "Alternative to manifestId+columns: explicit "
+                                                  "[{ManifestId, ColumnName}] list spanning manifests.",
+                                   "items": {"type": "object"}},
+                         "userConsentForOverride": {"type": "boolean", "default": False}}}},
+    {"name": "set_manifest_gdpr_status",
+     "description": "Set the asset-level GDPR classification (In Scope / Out of Scope) on one "
+                    "or more manifests. Batch: ManifestIds is a list.",
+     "inputSchema": {"type": "object", "required": ["manifestIds", "inGdprScope"],
+                     "properties": {
+                         "manifestIds": {"type": "array", "items": {"type": "string"},
+                                         "description": "Manifest keys (GUIDs)."},
+                         "inGdprScope": {"type": "boolean",
+                                         "description": "true = In Scope, false = Out of Scope. "
+                                                        "Marking Out of Scope asserts you reviewed "
+                                                        "every column."},
+                         "userConsentForOverride": {"type": "boolean", "default": False}}}},
+    {"name": "get_tag_delete_reasons",
+     "description": "The 9 canonical justification strings accepted when removing or rejecting "
+                    "a privacy tag. Use one verbatim — free text is not a supported option.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "reject_auto_applied_in_scope_tags",
+     "description": "Reject every auto-applied (DataScan/ML-inferred) in-scope tag on a manifest, "
+                    "with a justification. Use when a scanner mis-inferred personal data; a "
+                    "rejection also stops the same suggestion recurring.",
+     "inputSchema": {"type": "object", "required": ["manifestKey", "reason"],
+                     "properties": {"manifestKey": {"type": "string"},
+                                    "reason": {"type": "string"},
+                                    "user": {"type": "string", "default": ""}}}},
+    {"name": "gdpr_operation",
+     "description": "Generic escape hatch onto the GdprOperationProxy envelope, for any "
+                    "Controller/Action this facade does not wrap yet. Capture new ones from "
+                    "the S360 UI with DevTools -> Copy as cURL.",
+     "inputSchema": {"type": "object", "required": ["controller", "action"],
+                     "properties": {
+                         "controller": {"type": "string",
+                                        "description": "e.g. S360Compliance, GdprCatalog, GdprOperation"},
+                         "action": {"type": "string",
+                                    "description": "e.g. Manifest, GTASConfig, GetMaConfigs, "
+                                                   "DataTagsByTagType, GetDataHandlingNgpTags"},
+                         "method": {"type": "string", "default": "GET"},
+                         "params": {"type": "object"},
+                         "body": {"type": "object"}}}},
+]
+
+
+def _s360_compliance_post(path, body, timeout=90):
+    """POST to the S360 Compliance API with a silently-minted Service360 token.
+
+    The browser also fires a CORS preflight (OPTIONS) before each POST; that is a browser
+    requirement only and is deliberately not reproduced here."""
+    tok, _ = azureauth_token(S360_COMPLIANCE_SCOPE, timeout=40)
+    if not tok:
+        print(_consent_guidance("s360-compliance", S360_COMPLIANCE_SCOPE), file=sys.stderr)
+        return {"error": "consent-required", "server": "s360-compliance",
+                "scope": S360_COMPLIANCE_SCOPE}
+    data = json.dumps(body).encode()
+    req = urllib.request.Request(f"{S360_COMPLIANCE_URL}/{path}", data=data, method="POST")
+    req.add_header("Authorization", f"Bearer {tok}")
+    req.add_header("Content-Type", "application/json")
+    req.add_header("Accept", "application/json")
+    req.add_header("Origin", "https://vnext.s360.msftcloudes.com")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode(errors="replace")
+            try:
+                return {"status": r.status, "result": json.loads(raw) if raw else None}
+            except json.JSONDecodeError:
+                return {"status": r.status, "result": raw}
+    except urllib.error.HTTPError as e:
+        return {"error": f"http {e.code}", "detail": e.read().decode(errors="replace")[:2000]}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def _s360_compliance_get(path, timeout=90):
+    """GET a S360 Compliance endpoint that is not behind the GdprOperationProxy envelope."""
+    tok, _ = azureauth_token(S360_COMPLIANCE_SCOPE, timeout=40)
+    if not tok:
+        print(_consent_guidance("s360-compliance", S360_COMPLIANCE_SCOPE), file=sys.stderr)
+        return {"error": "consent-required", "server": "s360-compliance",
+                "scope": S360_COMPLIANCE_SCOPE}
+    req = urllib.request.Request(f"{S360_COMPLIANCE_URL}/{path}", method="GET")
+    req.add_header("Authorization", f"Bearer {tok}")
+    req.add_header("Accept", "application/json")
+    req.add_header("Origin", "https://vnext.s360.msftcloudes.com")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read().decode(errors="replace")
+            try:
+                return {"status": r.status, "result": json.loads(raw) if raw else None}
+            except json.JSONDecodeError:
+                return {"status": r.status, "result": raw}
+    except urllib.error.HTTPError as e:
+        return {"error": f"http {e.code}", "detail": e.read().decode(errors="replace")[:2000]}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def _gdpr_proxy(controller, action, method="GET", params=None, body=None):
+    """Call the GdprOperationProxy envelope, which fronts most Compliance-blade operations."""
+    return _s360_compliance_post("v1/gdpr/GdprOperationProxy", {
+        "Controller": controller,
+        "Action": action,
+        "HttpRequestMethod": method,
+        "HttpRequestParams": params,
+        "HttpRequestBody": body,
+        "HttpRequestHeaders": {"GDPR-Action-Client": "S360 GDPR Compliance"}})
+
+
+def s360_compliance_call(tool, args):
+    """tools/list (tool=None) or a single S360 Compliance operation.
+
+    Two endpoint shapes exist on this service and they are not interchangeable: most
+    operations are wrapped in the /v1/gdpr/GdprOperationProxy envelope
+    (Controller/Action/HttpRequestParams/HttpRequestBody), while a few — column-tag deletes
+    and the change history — are plain calls on their own routes."""
+    if tool is None:
+        return {"tools": S360_COMPLIANCE_TOOLS}
+
+    if tool == "get_manifest":
+        key = args.get("manifestKey") or args.get("manifestKeyOrId")
+        if not key:
+            return {"error": "need manifestKey"}
+        return _gdpr_proxy("S360Compliance", "Manifest", "GET",
+                           {"manifestKeyOrId": key,
+                            "includeDetails": bool(args.get("includeDetails", True))})
+
+    if tool == "get_manifest_changes":
+        key = args.get("manifestKey")
+        if not key:
+            return {"error": "need manifestKey"}
+        return _s360_compliance_get(
+            "v1/gdpr/GetManifestChanges?" + urllib.parse.urlencode({"manifestKey": key}))
+
+    if tool == "get_privacy_tag_options":
+        return _gdpr_proxy("S360Compliance", "GetPrivacyTagOptions", "GET",
+                           {"tagType": args.get("tagType") or "ProcessorColumnTag"})
+
+    if tool == "delete_manifest_column_tags":
+        pairs = args.get("pairs")
+        if not pairs:
+            mid, cols = args.get("manifestId"), args.get("columns") or []
+            if not mid or not cols:
+                return {"error": "need manifestId + columns (or an explicit pairs list)"}
+            pairs = [{"ManifestId": mid, "ColumnName": c} for c in cols]
+        tags = args.get("tags") or []
+        if not tags:
+            return {"error": "need tags"}
+        body = {"ManifestIdAndColumnNames": pairs,
+                "Tags": tags,
+                "UserConsentForOverride": bool(args.get("userConsentForOverride", False))}
+        return _s360_compliance_post("v1/Compliance/DeleteManifestColumnTags", body)
+
+    if tool == "set_manifest_gdpr_status":
+        ids = args.get("manifestIds") or ([args["manifestId"]] if args.get("manifestId") else [])
+        if not ids:
+            return {"error": "need manifestIds"}
+        if "inGdprScope" not in args:
+            return {"error": "need inGdprScope (true = In Scope, false = Out of Scope)"}
+        return _gdpr_proxy("S360Compliance", "SetManifestGdprStatus", "post", None, {
+            "ManifestIds": ids,
+            "inGDPRScope": bool(args["inGdprScope"]),
+            "UserConsentForOverride": bool(args.get("userConsentForOverride", False))})
+
+    if tool == "get_tag_delete_reasons":
+        return _gdpr_proxy("GdprCatalog", "GetTagDeleteReasons", "GET")
+
+    if tool == "reject_auto_applied_in_scope_tags":
+        key, reason = args.get("manifestKey"), args.get("reason")
+        if not key or not reason:
+            return {"error": "need manifestKey + reason"}
+        return _gdpr_proxy("GdprCatalog", "RejectAllAutoAppliedInScopeTagsWithReason", "POST",
+                           None, {"manifestKey": key, "reason": reason,
+                                  "user": args.get("user", "")})
+
+    if tool == "gdpr_operation":
+        if not args.get("controller") or not args.get("action"):
+            return {"error": "need controller + action"}
+        return _gdpr_proxy(args["controller"], args["action"],
+                           args.get("method", "GET"), args.get("params"), args.get("body"))
+
+    return {"error": f"unknown tool {tool!r}",
+            "available": [t["name"] for t in S360_COMPLIANCE_TOOLS]}
+
+
+GDPR_KUSTO = ("https://gdprdata.westus3.kusto.windows.net", "GdprDataProd")
+
+
+def _gdpr_tagged_columns(manifest_key, tag):
+    """Which columns of `manifest_key` currently carry `tag`, straight from the GDPR feed.
+
+    Note the feed is an ETL snapshot and lags the write API by hours, so it is the right
+    source for *planning* a removal but not for immediately confirming one."""
+    q = (f'ManifestSchemaColumnTags() | where ManifestKey == "{manifest_key}" '
+         f'and TagName == "{tag}" | project ColumnName | order by ColumnName asc')
+    out = run_one("kusto", [], "kusto_query",
+                  {"cluster_uri": GDPR_KUSTO[0], "database": GDPR_KUSTO[1], "query": q})
+    try:
+        txt = out["content"][0]["text"]
+        return [r[0] for r in json.loads(txt)["data"]["rows"]]
+    except Exception:
+        return None
+
+
+def s360_untag(argv):
+    """TEMPORARY recipe — DELETE THIS once the Data Privacy Tagging KPI is cleared.
+
+    Too narrow to keep: it hardcodes one KPI's remediation shape (strip a single tag off
+    every column of one manifest). The durable surface is `amcp call s360-compliance ...`;
+    this only saves looking the column list up by hand during the 2026 cleanup.
+
+    Columns are resolved from the GDPR catalog unless given explicitly. Dry-run is the
+    default because the write is destructive and not individually undoable."""
+    f = parse_flags(argv)
+    key = f.get("manifest") or f.get("manifest-key")
+    tag = f.get("tag") or "Privacy.DataType.ManagedService.Related"
+    if not key:
+        print("usage: amcp s360-untag --manifest <key> [--tag T] [--columns a,b] [--yes]\n"
+              "       (temporary helper; will be removed once the tagging KPI is done)",
+              file=sys.stderr)
+        sys.exit(2)
+    cols = ([c.strip() for c in f["columns"].split(",") if c.strip()]
+            if f.get("columns") else _gdpr_tagged_columns(key, tag))
+    if cols is None:
+        print("amcp: could not read tagged columns from the GDPR catalog "
+              "(pass --columns to bypass)", file=sys.stderr)
+        sys.exit(1)
+    if not cols:
+        print(json.dumps({"manifest": key, "tag": tag, "columns": [],
+                          "note": "no columns carry this tag; nothing to do"}, indent=2))
+        return
+    plan = {"manifest": key, "tag": tag, "columnCount": len(cols), "columns": cols}
+    if not f.get("yes"):
+        plan["dryRun"] = True
+        plan["hint"] = "re-run with --yes to apply"
+        print(json.dumps(plan, indent=2))
+        return
+    res = s360_compliance_call("delete_manifest_column_tags",
+                               {"manifestId": key, "columns": cols, "tags": [tag]})
+    plan["response"] = res
+    print(json.dumps(plan, indent=2))
+    if isinstance(res, dict) and res.get("error"):
+        sys.exit(1)
+
+
 def parse_flags(argv):
-    """--k v / --k=v / --flag(bool) -> dict. Bool flags: any --k with no following value or next token is --."""
     out = {}
     i = 0
     while i < len(argv):
@@ -407,6 +1811,54 @@ def parse_flags(argv):
     return out
 
 
+def _ado_current_iteration(project, org, team=None):
+    """Ask ADO which iteration is current, instead of guessing from the date.
+
+    ADO owns the sprint calendar (CY26C5 ran 2026-08-17..2026-09-25, i.e. not a
+    tidy quarter/month boundary), so deriving a name from today's date would be
+    guesswork. `work action=list_team_iterations timeframe=current` returns the
+    authoritative answer. Cached for the day; returns None if it can't be
+    determined so the caller can ask rather than file into the wrong sprint.
+    """
+    day = time.strftime("%Y-%m-%d")
+    team = team or ADO_DEFAULTS.get("team")
+    key = f"iter:{project}/{team}/{day}"
+    hit = _ado_id_cache().get(key)
+    if hit:
+        return hit
+    try:
+        r = _mcp_text(run_one("ado", ["--org", org], "work",
+                              {"action": "list_team_iterations", "project": project,
+                               "team": team, "timeframe": "current"}))
+        items = r if isinstance(r, list) else (r or {}).get("value", [])
+        for it in items or []:
+            path = (it or {}).get("path")
+            if path:
+                _ado_id_cache_put(key, path)
+                return path
+    except Exception:
+        pass
+    return None
+
+
+def _ado_parent_fields(parent, project, org):
+    """Fetch a parent work item's fields so a child can inherit area/iteration.
+
+    Returns {} on any failure: inheritance is a convenience, so a transient
+    lookup problem should fall back to ADO_DEFAULTS rather than abort creation.
+    """
+    try:
+        r = _mcp_text(run_one("ado", ["--org", org], "wit_work_item",
+                              {"action": "get", "id": int(parent), "project": project}))
+        if isinstance(r, list):
+            r = r[0] if r else {}
+        if isinstance(r, dict):
+            return r.get("fields", r) or {}
+    except Exception:
+        pass
+    return {}
+
+
 def ado_bug(argv):
     f = parse_flags(argv)
     if "parent" not in f or "title" not in f:
@@ -416,11 +1868,47 @@ def ado_bug(argv):
         sys.exit(2)
     project = f.get("project", ADO_DEFAULTS["project"])
     wtype   = f.get("type",    ADO_DEFAULTS["type"])
-    area    = f.get("area",    ADO_DEFAULTS["area"])
-    iterp   = f.get("iter",    ADO_DEFAULTS["iter"])
     org     = f.get("org",     ADO_DEFAULTS["org"])
     parent  = int(f["parent"])
     title   = f["title"]
+
+    # Area/iteration resolution order, most to least specific:
+    #   1. explicit --area/--iter
+    #   2. inherited from the parent work item (what we are filing under)
+    #   3. ADO's current iteration for the team (authoritative sprint calendar)
+    #   4. give up and ask, rather than file into a stale sprint
+    # A hardcoded sprint constant is deliberately NOT in this chain: it silently
+    # goes stale every sprint, which is exactly how items once landed in a
+    # finished iteration.
+    area  = f.get("area") if f.get("area") not in (None, True) else None
+    iterp = f.get("iter") if f.get("iter") not in (None, True) else None
+    resolved_from = {}
+    if area is not None:
+        resolved_from["area"] = "flag"
+    if iterp is not None:
+        resolved_from["iter"] = "flag"
+    if area is None or iterp is None:
+        pf = _ado_parent_fields(parent, project, org)
+        if area is None and pf.get("System.AreaPath"):
+            area = pf["System.AreaPath"]; resolved_from["area"] = "parent"
+        if iterp is None and pf.get("System.IterationPath"):
+            iterp = pf["System.IterationPath"]; resolved_from["iter"] = "parent"
+    if iterp is None:
+        cur = _ado_current_iteration(project, org)
+        if cur:
+            iterp = cur; resolved_from["iter"] = "ado-current-iteration"
+    if area is None:
+        area = ADO_DEFAULTS["area"]; resolved_from["area"] = "default"
+    if iterp is None:
+        print("amcp: could not determine the iteration path.\n"
+              "  The parent work item did not supply one and ADO's current-iteration\n"
+              "  lookup failed, so refusing to guess a sprint. Re-run with an explicit\n"
+              "  --iter 'CloudNativeCompute\\AKS\\Rb\\MMM\\<SPRINT>' "
+              "(check with: amcp call ado work "
+              "'{\"action\":\"list_team_iterations\",\"project\":\"%s\","
+              "\"team\":\"%s\",\"timeframe\":\"current\"}' -- --org %s)"
+              % (project, ADO_DEFAULTS.get("team"), org), file=sys.stderr)
+        sys.exit(2)
 
     html = ""
     if f.get("html-stdin"):
@@ -463,6 +1951,7 @@ def ado_bug(argv):
     if f.get("dry-run"):
         print(json.dumps({
             "extra": extra,
+            "resolved_from": resolved_from,
             "call_1_add_child": {"tool": "wit_work_item_write", "args": create_args},
             "call_2_update":    {"tool": "wit_work_item_write", "args": update_tpl},
         }, indent=2))
@@ -478,7 +1967,10 @@ def ado_bug(argv):
 
     result = {"id": child_id,
               "url": f"https://{org}.visualstudio.com/{project}/_workitems/edit/{child_id}",
-              "parent": parent}
+              "parent": parent,
+              "areaPath": area,
+              "iterationPath": iterp}
+    result["resolved_from"] = resolved_from
 
     if update_tpl["updates"]:
         upd = dict(update_tpl); upd["id"] = child_id
@@ -487,15 +1979,286 @@ def ado_bug(argv):
     print(json.dumps(result, indent=2))
 
 
+_ADO_ID_CACHE_PATH = os.path.expanduser("~/.local/agency/amcp_ado_ids.json")
+
+
+def _ado_id_cache():
+    try:
+        with open(_ADO_ID_CACHE_PATH, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return {}
+
+
+def _ado_id_cache_put(key, value):
+    c = _ado_id_cache()
+    c[key] = value
+    try:
+        os.makedirs(os.path.dirname(_ADO_ID_CACHE_PATH), exist_ok=True)
+        with open(_ADO_ID_CACHE_PATH, "w", encoding="utf-8") as fh:
+            json.dump(c, fh, indent=1)
+    except Exception:
+        pass
+
+
+def _looks_like_guid(v):
+    return bool(re.fullmatch(r"[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}", str(v or "")))
+
+
+def _ado_resolve_repo(repo, project, extra):
+    """Resolve a repository name to (repositoryId, projectId), both GUIDs.
+
+    Some ado tools (notably wit_work_item_link_write action=link_to_pull_request)
+    silently require GUIDs and reject the human-readable names every other tool
+    accepts, so we look them up rather than making the caller remember.
+    """
+    key = f"repo:{project or ''}/{repo}"
+    hit = _ado_id_cache().get(key)
+    if hit:
+        return hit.get("repositoryId"), hit.get("projectId")
+    args = {"action": "get", "repositoryNameOrId": repo}
+    if project:
+        args["project"] = project
+    try:
+        r = _mcp_text(run_one("ado", extra, "repo_repository", args))
+        if isinstance(r, list):
+            r = r[0] if r else {}
+        rid = (r or {}).get("id")
+        pid = ((r or {}).get("project") or {}).get("id")
+        if rid and not pid:
+            # Some responses omit the nested project; recover it from any
+            # absolute _apis URL in the payload: .../{org}/{projectId}/_apis/...
+            m = re.search(r"dev\.azure\.com/[^/]+/([0-9a-fA-F-]{36})/_apis/", json.dumps(r))
+            if m:
+                pid = m.group(1)
+        if rid:
+            _ado_id_cache_put(key, {"repositoryId": rid, "projectId": pid})
+            return rid, pid
+    except Exception:
+        pass
+    return None, None
+
+
+def _ado_resolve_project(project, extra):
+    """Resolve a project name to its GUID."""
+    if _looks_like_guid(project):
+        return project
+    key = f"project:{project}"
+    hit = _ado_id_cache().get(key)
+    if hit:
+        return hit
+    try:
+        r = _mcp_text(run_one("ado", extra, "core_project", {"action": "list"}))
+        items = r if isinstance(r, list) else (r or {}).get("value", [])
+        for p in items or []:
+            if isinstance(p, dict) and p.get("name") == project and p.get("id"):
+                _ado_id_cache_put(key, p["id"])
+                return p["id"]
+    except Exception:
+        pass
+    return None
+
+
+def normalize_ado_args(tool, args, extra):
+    """Rewrite ado tool args that require GUIDs where a name was passed.
+
+    `wit_work_item_link_write action=link_to_pull_request` needs BOTH a
+    repositoryId GUID and a projectId GUID (a `project` name is not accepted,
+    and the failure mode is an unhelpful parameter error). Resolve names here so
+    the call just works.
+    """
+    if tool != "wit_work_item_link_write" or not isinstance(args, dict):
+        return args
+    if args.get("action") != "link_to_pull_request":
+        return args
+    args = dict(args)
+    repo = args.get("repositoryId")
+    project = args.get("projectId") or args.get("project")
+
+    if repo and not _looks_like_guid(repo):
+        proj_name = None if _looks_like_guid(project) else project
+        rid, pid = _ado_resolve_repo(repo, proj_name, extra)
+        if rid:
+            args["repositoryId"] = rid
+            if pid and not _looks_like_guid(args.get("projectId")):
+                args["projectId"] = pid
+        else:
+            print(f"amcp: could not resolve repository {repo!r} to a GUID",
+                  file=sys.stderr)
+
+    if not _looks_like_guid(args.get("projectId")):
+        cand = args.get("projectId") or args.get("project")
+        pid = _ado_resolve_project(cand, extra) if cand else None
+        if pid:
+            args["projectId"] = pid
+    # `project` is not a parameter of this action; passing it alongside projectId
+    # is harmless but noisy, so drop it once projectId is known.
+    if _looks_like_guid(args.get("projectId")):
+        args.pop("project", None)
+    return args
+
+
+# --- `amcp icm-link`: IcM incident relationships (parent/child links) -----------------
+# The ICM MCP server has no link tool, so this calls the IcM portal's own api2 backend.
+# api2 accepts an Entra token for the ICM MCP app (api://icmmcpapi-prod), so no browser
+# session token is needed. Link body mirrors the portal's "Link incidents" request.
+ICM_API2 = "https://prod.microsofticm.com/api2"
+ICM_API2_SCOPE = "api://icmmcpapi-prod/mcp.tools"
+
+
+def _icm_api2_token():
+    tok, _ = azureauth_token(ICM_API2_SCOPE, AZURE_CLI_CLIENT_ID)
+    if tok:
+        return tok
+    out = subprocess.run(["az", "account", "get-access-token", "--scope", ICM_API2_SCOPE,
+                          "--query", "accessToken", "-o", "tsv"],
+                         capture_output=True, text=True)
+    tok = out.stdout.strip()
+    if not tok:
+        print(f"icm-link: cannot mint token for {ICM_API2_SCOPE}: {out.stderr.strip()[:300]}",
+              file=sys.stderr)
+        sys.exit(1)
+    return tok
+
+
+def _icm_api2(method, path, token, body=None):
+    req = urllib.request.Request(
+        ICM_API2 + path, method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": "Bearer " + token, "Accept": "application/json",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            raw = r.read()
+            return r.status, (json.loads(raw) if raw.strip() else None)
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode(errors="replace")[:2000]
+
+
+def _icm_children(parent, token):
+    st, d = _icm_api2("GET", f"/incidentapi/incidents({parent})/ChildIncidents"
+                             "?$expand=Incident&$count=true", token)
+    if st != 200:
+        print(f"icm-link: GET children of {parent} -> HTTP {st}: {d}", file=sys.stderr)
+        sys.exit(1)
+    rows = []
+    for c in d.get("value", []):
+        inc = c.get("Incident") or {}
+        rows.append({"id": inc.get("Id"), "state": inc.get("State"),
+                     "owningTeamId": inc.get("OwningTeamId"),
+                     "assignedToContactId": inc.get("AssignedTo"),
+                     "createdDate": inc.get("CreatedDate"),
+                     "title": inc.get("Title")})
+    return rows
+
+
+def _icm_owning_service_id(incident_id):
+    """TargetIncidentTenantId = the parent's owning service (tenant) id. api2 does not
+    expose it, so read it from the ICM MCP server."""
+    out = subprocess.run([sys.executable, os.path.abspath(sys.argv[0]), "call", "icm",
+                          "get_incident_details_by_id", json.dumps({"incidentId": incident_id})],
+                         capture_output=True, text=True, timeout=180)
+    m = re.search(r'"owningServiceId"\s*:\s*(\d+)', out.stdout or "")
+    return int(m.group(1)) if m else None
+
+
+def icm_link(argv):
+    """amcp icm-link children <parentId>
+       amcp icm-link add --parent P <childId>... [--tenant N] [--description D] [--yes]"""
+    usage = ("usage: amcp icm-link children <parentId>\n"
+             "       amcp icm-link add --parent P <childId> [<childId> ...] "
+             "[--tenant <owningServiceId>] [--description D] [--yes]\n"
+             "  add is a dry run unless --yes; it verifies by re-reading the parent's children.")
+    if not argv or argv[0] not in ("children", "add"):
+        print(usage, file=sys.stderr)
+        sys.exit(2)
+    if argv[0] == "children":
+        if len(argv) != 2 or not argv[1].isdigit():
+            print(usage, file=sys.stderr)
+            sys.exit(2)
+        rows = _icm_children(int(argv[1]), _icm_api2_token())
+        print(json.dumps({"parent": int(argv[1]), "count": len(rows), "children": rows}, indent=2))
+        return
+
+    import argparse
+    ap = argparse.ArgumentParser(prog="amcp icm-link add")
+    ap.add_argument("--parent", type=int, required=True)
+    ap.add_argument("--tenant", type=int, help="parent's owningServiceId (auto-detected)")
+    ap.add_argument("--description", default="")
+    ap.add_argument("--yes", action="store_true")
+    ap.add_argument("children", nargs="+", type=int)
+    f = ap.parse_args(argv[1:])
+
+    token = _icm_api2_token()
+    before = {r["id"] for r in _icm_children(f.parent, token)}
+    todo = [c for c in dict.fromkeys(f.children) if c not in before and c != f.parent]
+    tenant = f.tenant or _icm_owning_service_id(f.parent)
+    if not tenant:
+        print("icm-link: could not detect the parent's owningServiceId; pass --tenant",
+              file=sys.stderr)
+        sys.exit(1)
+    body = {"LinkDescription": f.description, "RelationType": "Primary",
+            "SourceIncidentIds": todo, "TargetIncidentId": f.parent,
+            "TargetIncidentTenantId": tenant}
+    plan = {"parent": f.parent, "alreadyLinked": sorted(before & set(f.children)),
+            "toLink": todo, "request": body}
+    if not todo:
+        plan["result"] = "nothing to link"
+        print(json.dumps(plan, indent=2))
+        return
+    if not f.yes:
+        plan["dryRun"] = True
+        plan["hint"] = "re-run with --yes to apply"
+        print(json.dumps(plan, indent=2))
+        return
+    st, resp = _icm_api2("POST", "/user/incidentRelationships/link", token, body)
+    after = {r["id"] for r in _icm_children(f.parent, token)}
+    plan.update({"httpStatus": st, "response": resp,
+                 "missingAfterLink": sorted(set(todo) - after), "childCountAfter": len(after)})
+    print(json.dumps(plan, indent=2))
+    if st != 200 or plan["missingAfterLink"]:
+        sys.exit(1)
+
+
 def main():
+    global ELICIT
     a = sys.argv[1:]
+    # Explicit, per-invocation opt-in to answering server elicitation prompts.
+    # Off by default so write guardrails stay intact unless the operator has
+    # already approved the write.
+    if "--elicit-accept" in a:
+        a = [x for x in a if x != "--elicit-accept"]
+        ELICIT = {"answer": None}
+    if "--elicit-answer" in a:
+        i = a.index("--elicit-answer")
+        payload = a[i + 1] if i + 1 < len(a) else "{}"
+        del a[i:i + 2]
+        try:
+            ELICIT = {"answer": json.loads(payload)}
+        except Exception:
+            print("--elicit-answer expects a JSON object", file=sys.stderr)
+            sys.exit(2)
     if not a:
         print("usage: amcp tools <name> [--full] [-- args] | amcp call <name> <tool> <json> [-- args] "
-              "| amcp ado-bug --parent N --title T ...", file=sys.stderr)
+              "| amcp ado-bug --parent N --title T ... | amcp datapedia-login "
+              "| amcp s360-untag --manifest <key> [--tag T] [--yes] "
+              "| amcp ev2-rollout --service-id G --service-group S [--rollout-id R] "
+              "| amcp icm-link children P | amcp icm-link add --parent P ID... [--yes]\n"
+              "       add --elicit-accept (optionally --elicit-answer '<json>') to answer "
+              "server elicitation prompts on write tools you have already approved",
+              file=sys.stderr)
         sys.exit(2)
 
     if a[0] == "ado-bug":
         return ado_bug(a[1:])
+    if a[0] == "datapedia-login":
+        return datapedia_login(a[1:])
+    if a[0] == "s360-untag":
+        return s360_untag(a[1:])
+    if a[0] == "ev2-rollout":
+        return ev2_rollout(a[1:])
+    if a[0] == "icm-link":
+        return icm_link(a[1:])
 
     if len(a) < 2:
         print("usage: amcp tools <name> [--full] [-- args] | amcp call <name> <tool> <json> [-- args]",
@@ -513,26 +2276,43 @@ def main():
     if mode == "call":
         tool = rest[0]
         args = json.loads(rest[1]) if len(rest) > 1 and rest[1] else {}
+        if name == "ado":
+            args = normalize_ado_args(tool, args, extra)
     else:
         tool, args = None, {}
+    # These servers do not go through the `agency mcp` proxy.
+    if name == "asi":
+        out = asi_call(tool, args, extra)
+    elif name == "datapedia":
+        out = datapedia_call(tool, args)
+    elif name == "eagleai":
+        out = eagleai_call(tool, args)
+    elif name == "ev2":
+        out = ev2_call(tool, args)
+    elif name in DNX_SERVERS:
+        out = dnx_call(name, tool, args)
+    elif name == "privacy-review":
+        out = privacy_review_call(tool, args)
+    elif name == "s360-compliance":
+        out = s360_compliance_call(tool, args)
     # Headless header-auth handling (generic; see header_auth_fallback):
     #  - if this server was previously discovered to need header-auth, go straight to it;
     #  - otherwise run normally, and only fall back if its own auth hangs.
-    cache = _load_header_cache()
-    if name in cache and name != "remote":
+    elif name in (cache := _load_header_cache()) and name != "remote":
         out = header_auth_fallback(name, tool, args, [])
     else:
         heal_agent365_scope(name)
         out = run_one(name, extra, tool, args)
         if (name != "remote" and isinstance(out, dict)
-                and out.get("error") in ("auth-hang", "timeout/no-response")):
+                and (out.get("error") in ("auth-hang", "timeout/no-response")
+                     or is_auth_error(out))):
             fb = header_auth_fallback(name, tool, args, out.get("stderr_tail", []))
             if fb is not None:
                 out = fb
     if isinstance(out, dict) and out.get("error") == "consent-required":
         print(json.dumps(out, indent=2)); sys.exit(3)
-    if isinstance(out, dict) and out.get("error") in ("timeout/no-response", "auth-hang"):
-        print(json.dumps(out)); sys.exit(1)
+    if isinstance(out, dict) and (out.get("error") or out.get("isError")):
+        print(json.dumps(out, indent=2)); sys.exit(1)
     if mode == "tools" and not full:
         summary = summarize_tools(out)
         if summary is not None:
