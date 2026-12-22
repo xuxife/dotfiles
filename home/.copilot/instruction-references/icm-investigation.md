@@ -1,3 +1,10 @@
+---
+keywords: [icm, incident, live-site, livesite, on-call, oncall, cri, sev2, production debugging, mitigation]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 60
+---
+
 # Reference: investigating an IcM incident
 
 Applies to any session whose purpose is **investigating an IcM incident** — on-call

@@ -1,3 +1,10 @@
+---
+keywords: [aks-e2e-sp, e2e subscription access, test subscription, service principal login, sni, certificate login]
+last_verified: 2026-11-25
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
 # Reference: aks-e2e-sp SNI login fallback for E2E / test subscriptions
 
 When your personal user account lacks access to an AKS E2E or test subscription

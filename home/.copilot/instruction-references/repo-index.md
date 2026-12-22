@@ -1,3 +1,10 @@
+---
+keywords: [repo layout, clone, worktree, which repo, ~/repo, aks-rp clone, partial clone, lazy fetch]
+last_verified: 2026-11-26
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 90
+---
+
 # Reference: `~/repo` layout and repo index
 
 All my clones live flat under `~/repo`. Two kinds of entries, always paired:

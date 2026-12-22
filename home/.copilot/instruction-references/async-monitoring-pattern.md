@@ -1,3 +1,10 @@
+---
+keywords: [monitor, watch, poll, wait, long-running, notify on completion, babysit]
+last_verified: 2026-10-28
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
 # Reference: prefer self-notifying async waits over detached polling
 
 For an **ADO/GitHub PR**, prefer `agency watch finish-pr` over a hand-written

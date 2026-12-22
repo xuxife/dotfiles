@@ -1,3 +1,10 @@
+---
+keywords: [1es paved path, container patching, copa, dalec, kpatch, overlay image, addon image, patching chats]
+last_verified: 2026-12-18
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
 # Reference: AKS 1ES paved path / container patching tracking
 
 My role: AKS Dev Infra lead and owner of the **overlay image build** (aks-rp

@@ -1,3 +1,10 @@
+---
+keywords: [host networking, node bootstrap, konnectivity, cni, storage, azure rp ownership, crp, nrp, vm to node, nodes not ready]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 180
+---
+
 # Reference: Azure internals — host networking, the RPs, and how a VM becomes an AKS node
 
 A standing reference so an investigation does not have to rebuild this from

@@ -1,3 +1,10 @@
+---
+keywords: [mac, macbook, iroh-ssh, dev tunnel, android device, adb, ios app]
+last_verified: 2026-10-01
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 90
+---
+
 # Remote access to Xingfei's Mac
 
 The devbox reaches the Mac through `iroh-ssh`, not Tailscale SSH. Do not guess

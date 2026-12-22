@@ -1,3 +1,10 @@
+---
+keywords: [azvpn, msft-azvpn, vpn, 403 vpn gate, network gated, corpnet]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 90
+---
+
 # Reference: MSFT-AzVPN on the Linux CDE devbox
 
 This devbox (`devbox-hp`) is a **CDE / TDC managed Linux VM** — RG

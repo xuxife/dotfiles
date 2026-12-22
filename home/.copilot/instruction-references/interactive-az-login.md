@@ -1,3 +1,10 @@
+---
+keywords: [az login, azure cli login, entra login, device code, azureauth]
+last_verified: 2026-09-29
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 180
+---
+
 # Reference: use interactive az login (NOT device code)
 
 On this headless devbox, **always use the normal interactive `az login` browser

@@ -1,3 +1,10 @@
+---
+keywords: [hypothesis, root cause, rca, incident investigation discipline, evidence]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 180
+---
+
 # Reference: hypothesis discipline when investigating an incident
 
 Applies to any live-site / IcM / debugging investigation. These are corrections

@@ -1,3 +1,10 @@
+---
+keywords: [ccoa, change freeze, ccoaschedule, holiday freeze, release block, rollout date, decommission date]
+last_verified: 2026-11-24
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 60
+---
+
 # CCOA (Critical Change Only Advisory) change freezes
 
 ## Where the schedule lives

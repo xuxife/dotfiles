@@ -1,3 +1,10 @@
+---
+keywords: [managed sdp, msdp, wait duration, bake time, waitregion, validationfailed, pt1m, manual msdp run, sdp]
+last_verified: 2026-12-16
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 60
+---
+
 # Managed SDP `wait_*` durations (manual runs)
 
 ## How `wait_*` reaches EV2

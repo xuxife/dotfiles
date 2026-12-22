@@ -1,3 +1,10 @@
+---
+keywords: [msftprod underlay, kubectl context, buildfarm, paunderlay, bazel remote cache, devinfra underlay]
+last_verified: 2026-11-29
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 90
+---
+
 # Reference: kubectl contexts for MSFTPROD devinfra underlays
 
 My local `kubectl` contexts map to the MSFTPROD devinfra regional underlay

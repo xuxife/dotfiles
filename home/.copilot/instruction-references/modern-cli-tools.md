@@ -1,3 +1,10 @@
+---
+keywords: [rg, ripgrep, eza, sd, fd, jq, yq, procs, bat, cli tools]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 180
+---
+
 # Reference: modern CLI tools
 
 My devbox has faster, modern replacements for the classic Unix tools installed

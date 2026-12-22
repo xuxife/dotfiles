@@ -1,3 +1,10 @@
+---
+keywords: [privacy manager, privacy review, s360 gdpr, gdpr, manifest tagging, data classification, annual privacy]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 90
+---
+
 # Reference: Privacy Manager + S360 Compliance via amcp
 
 Two **different** systems are involved in the annual privacy review and the GDPR

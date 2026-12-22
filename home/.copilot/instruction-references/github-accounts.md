@@ -1,3 +1,10 @@
+---
+keywords: [github account, gh auth, account switching, github mention, xuxife, xingfeixu_microsoft, msft.ghe.com]
+last_verified: 2026-12-18
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 180
+---
+
 # Reference: GitHub accounts
 
 I have two GitHub identities and two `gh` CLI accounts authenticated locally:

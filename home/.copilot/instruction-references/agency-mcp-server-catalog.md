@@ -1,3 +1,10 @@
+---
+keywords: [agency mcp server list, which mcp server, server catalog]
+last_verified: 2026-12-22
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
 # Reference: Agency MCP server catalog
 
 Available agency MCP servers (run `agency mcp --help` for the authoritative list).

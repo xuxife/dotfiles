@@ -1,3 +1,10 @@
+---
+keywords: [agency watch, finish-pr, pr watcher, gateway, amcp call, elicitation, payload preview]
+last_verified: 2026-12-22
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 60
+---
+
 # Reference: Agency MCP usage
 
 Use `amcp` as the discovery entry point. See the [overview](agency-mcp-overview.md)

@@ -1,3 +1,10 @@
+---
+keywords: [ame underlay, ame devinfra, host runner, kubeconfig ame, regional underlay]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 90
+---
+
 # Reference: kubeconfigs for AME devinfra regional underlays (host runner)
 
 On the AME host runner machine, kubeconfigs for the AME devinfra regional underlay

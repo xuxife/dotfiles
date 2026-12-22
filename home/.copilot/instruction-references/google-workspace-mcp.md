@@ -1,3 +1,10 @@
+---
+keywords: [gmail, google drive, google calendar, google docs, email personal]
+last_verified: 2026-12-21
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
 # Reference: Google Workspace MCP
 
 - Use the configured `google-workspace` MCP server for Gmail, Google Drive,

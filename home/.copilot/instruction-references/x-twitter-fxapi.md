@@ -1,3 +1,10 @@
+---
+keywords: [x, twitter, tweet, thread, fx, fxtwitter]
+last_verified: 2026-12-21
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
 # Reference: Reading X/Twitter via `fx` (FxTwitter API)
 
 `fx` (`~/.dotfiles/home/.local/bin/fx`, symlinked into `~/.local/bin`) is a

@@ -1,3 +1,10 @@
+---
+keywords: [ado task, work item, jash, aks dev infra, link work item to pr, release branch pr, aks-rp release branch, sprint, iteration, area path]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
 # Reference: ADO task defaults
 
 For Jash / AKS Dev Infra tracking tasks, apply these defaults when creating or
