@@ -1,0 +1,40 @@
+{
+  "_comment": "Config for browser-guard.py (preToolUse). Each host entry matches that host and all its subdomains; a leading '*.' is optional. allow_hosts wins over corp_hosts. tool_patterns are case-insensitive regexes searched in the tool name; only matching tools are inspected (bash never is).",
+  "tool_patterns": [
+    "web_?fetch",
+    "fetch_?web",
+    "browser",
+    "navigate",
+    "playwright",
+    "open_?url"
+  ],
+  "corp_hosts": [
+    "login.microsoftonline.com",
+    "login.microsoft.com",
+    "login.windows.net",
+    "teams.microsoft.com",
+    "*.cloud.microsoft",
+    "*.powerbi.com",
+    "dev.azure.com",
+    "*.visualstudio.com",
+    "portal.azure.com",
+    "*.microsofticm.com",
+    "*.sharepoint.com",
+    "*.office.com",
+    "*.office365.com",
+    "eng.ms",
+    "dataexplorer.azure.com",
+    "*.kusto.windows.net",
+    "myapps.microsoft.com",
+    "myaccess.microsoft.com",
+    "*.msftcloudes.com",
+    "*.ev2portal.azure.net",
+    "*.microsoftgeneva.com"
+  ],
+  "allow_hosts": [
+    "learn.microsoft.com",
+    "status.dev.azure.com",
+    "code.visualstudio.com",
+    "marketplace.visualstudio.com"
+  ]
+}

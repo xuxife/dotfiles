@@ -33,3 +33,34 @@
 {"query": "这个 standalone 用的 branch 太老了，被 winterchimes flag 了", "expect": ["runbook:standalone-lifecycle"]}
 {"query": "我需要处理 icm 51234567 总结一下问题，有没有类似的 icm 或者 ado work item", "expect": ["runbook:icm-investigation"]}
 {"query":"我想查最近 E2E 失败的 build 分布，应该用哪个 Kusto cluster","expect":["runbook:kusto-devinfra","runbook:e2e-investigation"]}
+{"query": "这么多信息用 canvas 还是 html 汇报", "expect": ["runbook:agent-workflow"]}
+{"query": "用 bark 通知我一下结果", "expect": ["runbook:agent-workflow"]}
+{"query": "open this teams link in the browser and read the thread", "expect": ["runbook:agent-workflow"]}
+{"query": "看一下这个 powerbi 报表", "expect": ["runbook:agent-workflow"]}
+{"query": "这个知识成熟了要不要合并到 helpdesk", "expect": ["runbook:agent-workflow"]}
+{"query": "flaky test triage", "expect": ["runbook:e2e-investigation"]}
+{"query": "e2e flake rate 多少", "expect": ["runbook:e2e-investigation"]}
+{"query": "这个 test 是不是 flaky", "expect": ["runbook:e2e-investigation"]}
+{"query": "Xiangyu 的 e2e flake steward 怎么用", "expect": ["runbook:e2e-investigation"]}
+{"query": "scenario passed on retry how often", "expect": ["runbook:e2e-investigation"]}
+{"query": "DevInfra 和 OSTC queue 现在有哪些 active incident", "expect": ["runbook:icm-investigation"]}
+{"query": "what is the OwningTeamId for CCP MP SecOps", "expect": ["runbook:icm-investigation"]}
+{"query": "这周轮到我 AKS 值班，RP queue 和 Cluster CRUD 有什么新的", "expect": ["runbook:icm-investigation"]}
+{"query": "find the TSG for apiserver oom killed with context-sync", "expect": ["runbook:icm-investigation"]}
+{"query": "这个 S360 security incident 之前怎么处理的", "expect": ["runbook:icm-investigation"]}
+{"query": "aks-agent-harness slash command not found, how do I read an incident now", "expect": ["runbook:icm-investigation"]}
+{"query": "MerlinBot disabled our pipeline missing inventory", "expect": ["runbook:1es-pipeline-governance"]}
+{"query": "这个 pipeline 被 disable 了，把 inventory 加上，挂到 AKS Service Tree 下面标 nonproduction", "expect": ["runbook:1es-pipeline-governance"]}
+{"query": "link this pipeline to Azure Kubernetes Service in Product Catalog", "expect": ["runbook:1es-pipeline-governance"]}
+{"query": "official build 被 network isolation 拦了 goproxyprod.goms.io operation not permitted", "expect": ["runbook:1es-pipeline-governance"]}
+{"query": "how do I check a pipeline's netiso policy, is it locked to DefaultDeny", "expect": ["runbook:1es-pipeline-governance"]}
+{"query": "build 卡在 approval 了", "expect": ["runbook:1es-pipeline-governance"]}
+{"query": "pipeline stuck at Checkpoint.Authorization needs permit", "expect": ["runbook:1es-pipeline-governance"]}
+{"query": "Inventory Compliance Validation PipelineClassificationError must be classified as Production", "expect": ["runbook:1es-pipeline-governance"]}
+{"query": "查一下 e2e build 失败用哪个 kusto 表", "expect": ["runbook:kusto-queries"]}
+{"query": "which kusto table has release controller state", "expect": ["runbook:kusto-queries"]}
+{"query": "kusto 查 runner 场景通过率", "expect": ["runbook:kusto-queries"]}
+{"query": "underlay node notready kusto query", "expect": ["runbook:kusto-queries"]}
+{"query": "how do I find a kusto table now that aks-skills is disabled", "expect": ["runbook:kusto-devinfra"]}
+{"query": "用 datapedia 找 kusto 数据集", "expect": ["runbook:kusto-devinfra"]}
+{"query": "这个 CVE fix 之前是怎么做的", "expect": ["skill:recall"]}

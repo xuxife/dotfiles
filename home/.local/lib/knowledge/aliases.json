@@ -144,7 +144,14 @@
     "kql",
     "adx",
     "asi",
-    "query"
+    "query",
+    "e2e_build",
+    "scenarioresult",
+    "deployeractivity",
+    "releasecontroller",
+    "underlaynodeinfo",
+    "kubepodsnapshot",
+    "icmdatawarehouse"
    ],
    "pin": [
     "runbook:kusto-devinfra",
@@ -219,7 +226,8 @@
     "eschat"
    ],
    "pin": [
-    "runbook:agency-mcp-server-notes"
+    "runbook:agency-mcp-server-notes",
+    "runbook:1es-pipeline-governance"
    ],
    "note": "1ES/engineering-systems questions: ask ESChat via amcp (see es-chat in agency-mcp-server-notes)."
   },
@@ -391,10 +399,321 @@
    "pin": [
     "runbook:kusto-devinfra",
     "runbook:standalone-lifecycle",
-    "runbook:1es-paved-path-tracking"
-   ]
+    "runbook:1es-paved-path-tracking",
+    "runbook:icm-investigation",
+    "skill:recall"
+   ],
+   "note": "Security/CVE/red-flag work is per-incident: recall + the bound ADO work item (WinterChimes = WI 40991318); IcM stays short, details in the WI."
   },
   "cve": {
+   "same_as": "winterchimes"
+  },
+  "report format": {
+   "terms": [
+    "汇报",
+    "html",
+    "canvas",
+    "status table",
+    "dashboard",
+    "mermaid",
+    "issue tracker"
+   ],
+   "pin": [
+    "runbook:agent-workflow"
+   ],
+   "note": "Report format scales with information volume: reply markdown/mermaid → static HTML in session files/ → canvas (reuse xuxife-issue-tracker) when the user must act on many items."
+  },
+  "汇报": {
+   "same_as": "report format"
+  },
+  "status report": {
+   "same_as": "report format"
+  },
+  "canvas": {
+   "same_as": "report format"
+  },
+  "html": {
+   "same_as": "report format"
+  },
+  "notify": {
+   "terms": [
+    "bark",
+    "agent-notify",
+    "phone",
+    "push",
+    "human action"
+   ],
+   "pin": [
+    "runbook:agent-workflow"
+   ],
+   "note": "Phone pushes: Bark only (~/.local/bin/agent-notify say -kind done|input); Telegram is retired. Approval/permit/sign-in = human action → push -kind input immediately."
+  },
+  "notification": {
+   "same_as": "notify"
+  },
+  "bark": {
+   "same_as": "notify"
+  },
+  "通知": {
+   "same_as": "notify"
+  },
+  "手机": {
+   "same_as": "notify"
+  },
+  "browser": {
+   "terms": [
+    "integrated browser",
+    "sign in",
+    "login page",
+    "corp login",
+    "browser guard"
+   ],
+   "pin": [
+    "runbook:agent-workflow",
+    "runbook:tool-map"
+   ],
+   "note": "The integrated browser cannot sign in to @microsoft.com; use amcp/CLI (teams, ado/az, icm, powerbi, kusto, sharepoint). browser-guard preToolUse hook denies corp-login hosts."
+  },
+  "浏览器": {
+   "same_as": "browser"
+  },
+  "powerbi": {
+   "same_as": "browser"
+  },
+  "power bi": {
+   "same_as": "browser"
+  },
+  "helpdesk": {
+   "terms": [
+    "carol",
+    "merge knowledge",
+    "shared agent"
+   ],
+   "pin": [
+    "runbook:teams-helpdesk",
+    "runbook:agent-workflow"
+   ]
+  },
+  "flaky test": {
+   "terms": [
+    "flaky",
+    "flake rate",
+    "passed on retry",
+    "retry recovered",
+    "hidden failure",
+    "是不是 flaky"
+   ],
+   "pin": [
+    "runbook:e2e-investigation"
+   ],
+   "note": "Flaky E2E: e2e-investigation § Flaky tests (flake rate = runs failed-then-passed-on-retry / all runs; triage steps; Xiangyu's e2e-flake-steward dry-run)."
+  },
+  "e2e flake steward": {
+   "terms": [
+    "e2e-flake-steward",
+    "flake steward",
+    "e2e-flake-triage",
+    "xiangyu"
+   ],
+   "pin": [
+    "runbook:e2e-investigation"
+   ],
+   "note": "e2e-flake-steward is a Turn PoC (shadow mode); local read-only dry-run via steward.py --dry-run, see e2e-investigation."
+  },
+  "flake rate": {
+   "same_as": "flaky test"
+  },
+  "flaky": {
+   "same_as": "flaky test"
+  },
+  "icm queue": {
+   "terms": [
+    "oncall queue",
+    "owningteamid",
+    "team id",
+    "devinfra queue",
+    "ostc triage",
+    "ostc_subscriptioncontainer",
+    "aks rp queue",
+    "cluster crud",
+    "74059",
+    "ccp mp secops",
+    "118299",
+    "77638"
+   ],
+   "pin": [
+    "runbook:icm-investigation"
+   ],
+   "note": "IcM queues: DevInfra 77638, OSTC Triage 142544, OSTC IncidentManager 142546; AKS on-call RP 50381, Cluster CRUD 74059, CCP MP SecOps 118299 (icm-investigation § Queues)."
+  },
+  "cluster crud": {
+   "same_as": "icm queue"
+  },
+  "owningteamid": {
+   "same_as": "icm queue"
+  },
+  "tsg": {
+   "terms": [
+    "troubleshooting guide",
+    "context-sync",
+    "aks-troubleshooting-guide"
+   ],
+   "pin": [
+    "runbook:icm-investigation"
+   ],
+   "note": "TSGs: ~/.aks/bin/context-sync search --in aks/aks-troubleshooting-guide '<symptom>' (icm-investigation §4)."
+  },
+  "context-sync": {
+   "same_as": "tsg"
+  },
+  "security incident": {
+   "terms": [
+    "s360",
+    "cve",
+    "msrc",
+    "red flag",
+    "s360-breeze",
+    "dvdr",
+    "security-context"
+   ],
+   "pin": [
+    "runbook:icm-investigation",
+    "skill:recall"
+   ],
+   "note": "Security/S360/CVE incidents are per-incident: recall + the bound ADO work item first; never write to IcM without approval."
+  },
+  "安全": {
+   "same_as": "security incident"
+  },
+  "merlinbot": {
+   "terms": [
+    "missing inventory",
+    "prodcatpipelinedisablement",
+    "gitops build highpriv"
+   ],
+   "pin": [
+    "runbook:1es-pipeline-governance"
+   ],
+   "note": "MerlinBot disabled a pipeline for missing inventory: map it to AKS in Product Catalog (PUT artifacts) and tag it (PUT tags), then confirm re-enable — 1es-pipeline-governance."
+  },
+  "inventory": {
+   "same_as": "merlinbot"
+  },
+  "product catalog": {
+   "terms": [
+    "artifact tags",
+    "service tree",
+    "nonproduction",
+    "inventory compliance",
+    "pipelineclassificationerror"
+   ],
+   "pin": [
+    "runbook:1es-pipeline-governance"
+   ]
+  },
+  "pipeline disabled": {
+   "terms": [
+    "definition disabled",
+    "queuestatus disabled",
+    "pipeline 被 disable"
+   ],
+   "pin": [
+    "runbook:1es-pipeline-governance"
+   ],
+   "note": "Disabled pipeline: read the definition revision comment first (MerlinBot inventory vs 90/180-day inactivity)."
+  },
+  "netiso": {
+   "terms": [
+    "network isolation",
+    "defaultdeny",
+    "cfsclean",
+    "policymap",
+    "operation not permitted",
+    "blocked connections",
+    "goproxyprod"
+   ],
+   "pin": [
+    "runbook:1es-pipeline-governance"
+   ],
+   "note": "NetIso: look up the build definition id in policymap.json (config-msazure.zip); fixes in 1es-pipeline-governance."
+  },
+  "network isolation": {
+   "same_as": "netiso"
+  },
+  "permit": {
+   "terms": [
+    "checkpoint.authorization",
+    "needs permission",
+    "authorize resource"
+   ],
+   "pin": [
+    "runbook:1es-pipeline-governance",
+    "runbook:agent-workflow"
+   ],
+   "note": "Build stuck at approval/permit/authorization = human action: Bark agent-notify -kind input now; never self-approve."
+  },
+  "approval": {
+   "terms": [
+    "approvalservice",
+    "checkpoint.approval",
+    "approval pending",
+    "stuck at approval"
+   ],
+   "pin": [
+    "runbook:1es-pipeline-governance",
+    "runbook:ev2-release"
+   ],
+   "note": "Build stuck at approval/permit/authorization = human action: Bark agent-notify -kind input now; never self-approve."
+  },
+  "卡在 approval": {
+   "same_as": "approval"
+  },
+  "审批": {
+   "same_as": "approval"
+  },
+  "kusto table": {
+   "terms": [
+    "common kusto queries",
+    "kql template",
+    "table"
+   ],
+   "pin": [
+    "runbook:kusto-queries",
+    "runbook:kusto-devinfra"
+   ],
+   "note": "Kusto: verified DevInfra templates in kusto-queries.md; table discovery order (schema guide → asi → context-sync → aks-skills → datapedia) in kusto-devinfra.md."
+  },
+  "kusto 表": {
+   "same_as": "kusto table"
+  },
+  "查 kusto": {
+   "same_as": "kusto table"
+  },
+  "kusto 模板": {
+   "same_as": "kusto table"
+  },
+  "kusto query": {
+   "same_as": "kusto table"
+  },
+  "kusto discovery": {
+   "terms": [
+    "schema guide",
+    "aks-harness-kql",
+    "asi knowledge search",
+    "datapedia"
+   ],
+   "pin": [
+    "runbook:kusto-devinfra"
+   ],
+   "note": "Find tables: ~/.aks/bin/aks-harness-kql schema guide, asi knowledge search, datapedia (needs amcp datapedia-login)."
+  },
+  "datapedia": {
+   "same_as": "kusto discovery"
+  },
+  "schema guide": {
+   "same_as": "kusto discovery"
+  },
+  "red flag": {
    "same_as": "winterchimes"
   }
  }

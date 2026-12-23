@@ -16,15 +16,15 @@ Power BI, ADO UI) cannot be opened in the VS Code browser; use amcp or CLIs.
 | Scenario | Use | Runbook |
 | --- | --- | --- |
 | Release, EV2, Managed SDP, rollback | `amcp ev2`, `amcp safefly`, `amcp change-ledger` (VPN), `amcp ado` (pipelines/builds), recipe `amcp ev2-rollout` | `ev2-release.md`, `managed-sdp-wait-durations.md`, `ccoa-change-freeze.md` |
-| IcM, on-call, CRI, live-site | `amcp icm`, `amcp smart-dri`, `amcp kusto`, recipe `amcp icm-link`; `az` and `kubectl` for read-only checks | `icm-investigation.md`, `incident-hypothesis-discipline.md`, `azure-internals.md` |
-| Kusto / KQL | `amcp kusto` (query, schema); find tables with `amcp bluebird` code search or saved ASI queries | `kusto-devinfra.md` |
-| ADO work items, PRs, pipelines | `amcp ado` (`-- --org msazure`), `amcp watch` / `finish-pr`, `amcp bluebird` (code/wiki search), `azureauth` for raw REST, recipe `amcp ado-bug` | `ado-pr-lifecycle.md`, `ado-task-defaults.md`, `agency-mcp-usage.md` |
-| E2E, standalone, underlay | `amcp ado` (builds/logs), `amcp kusto` (akse2e), `kubectl --context msfteastus` | `e2e-investigation.md`, `standalone-lifecycle.md`, `kubectl-contexts-*.md` |
+| IcM, on-call, CRI, live-site | `amcp icm`, `amcp smart-dri`, `amcp kusto`, recipe `amcp icm-link`; `az` and `kubectl` for read-only checks | `icm-investigation.md` (queues, harness CLIs `~/.aks/bin/aks-harness-icm`, `context-sync` TSGs), `incident-hypothesis-discipline.md`, `azure-internals.md` |
+| Kusto / KQL | `amcp kusto` (query, schema); find tables with `~/.aks/bin/aks-harness-kql schema guide`, saved ASI queries, `amcp bluebird` code search, datapedia | `kusto-devinfra.md`, `kusto-queries.md` (verified templates) |
+| ADO work items, PRs, pipelines | `amcp ado` (`-- --org msazure`), `amcp watch` / `finish-pr`, `amcp bluebird` (code/wiki search), `azureauth` for raw REST, recipe `amcp ado-bug` | `ado-pr-lifecycle.md`, `ado-task-defaults.md`, `agency-mcp-usage.md`, `1es-pipeline-governance.md` (MerlinBot disable, approval/permit = human action) |
+| E2E, standalone, underlay | `amcp ado` (builds/logs), `amcp kusto` (akse2e), `kubectl --context msfteastus` | `e2e-investigation.md` (incl. flaky tests, e2e-flake-steward), `standalone-lifecycle.md`, `kubectl-contexts-*.md` |
 | Teams, mail, calendar, docs | `amcp teams`, `amcp mail`, `amcp calendar`, `amcp m365-copilot`, `amcp sharepoint` / `onedrive` / `word`, `amcp graph`, `amcp m365-user` | `teams-channel-triage.md`, `teams-helpdesk.md` |
-| Security, S360, CVE, privacy | `amcp s360-breeze`, `amcp s360-compliance`, `amcp dvdr`, `amcp security-context` (VPN), `amcp privacy-review`, `amcp service-tree`, recipe `amcp s360-untag` | `privacy-manager-mcp.md` |
-| Engineering systems (1ES, NetIso, CloudBuild) | `amcp es-chat`, `amcp enghub` (VPN), `amcp cloudbuild` | `agency-mcp-server-notes.md`, `1es-paved-path-tracking.md` |
+| Security, S360, CVE, privacy | `amcp s360-breeze`, `amcp s360-compliance`, `amcp dvdr`, `amcp security-context` (VPN), `amcp privacy-review`, `amcp service-tree`, recipe `amcp s360-untag`; per-incident knowledge via the `recall` skill and the bound work item | `icm-investigation.md` (Security section), `privacy-manager-mcp.md` |
+| Engineering systems (1ES, NetIso, CloudBuild) | `amcp es-chat`, `amcp enghub` (VPN), `amcp cloudbuild` | `1es-pipeline-governance.md` (NetIso, MerlinBot), `agency-mcp-server-notes.md`, `1es-paved-path-tracking.md` |
 | GitHub | `gh` (account by org) | `github-accounts.md` |
-| Personal (Gmail, Drive, X, phone) | google-workspace MCP, `fx`, `agent-notify`, telegram-personal (alerts only) | `google-workspace-mcp.md`, `x-twitter-fxapi.md` |
+| Personal (Gmail, Drive, X, phone) | google-workspace MCP, `fx`, `agent-notify` (Bark; Telegram retired) | `google-workspace-mcp.md`, `x-twitter-fxapi.md`, `agent-workflow.md` |
 
 ## Not working (2026-12-23)
 
@@ -43,3 +43,9 @@ If `amcp` reports `consent-required` for a server that worked before, delete
 that server's entry in `~/.local/agency/amcp_header_auth.json` (a 6-hour
 negative cache) and retry once. Only an exit code 3 with an `azureauth`
 command needs the user.
+
+## Browser guard
+
+A `preToolUse` hook (`home/.copilot/hooks/browser-guard.py`, hosts in `browser-guard.json`) denies web_fetch and integrated-browser tools on corp-login hosts (Teams, ADO, IcM, SharePoint/Office, Power BI, Kusto, Azure portal, eng.ms, login.microsoftonline.com), because that browser cannot sign in to the @microsoft.com account.
+Use the CLI route from the table above instead; public docs (learn.microsoft.com, GitHub, localhost) stay allowed, and bash/curl/amcp are never inspected.
+Decisions are logged to `~/.local/state/copilot-browser-guard/decisions.jsonl`; `COPILOT_BROWSER_GUARD=shadow` logs without denying and `=off` disables it.

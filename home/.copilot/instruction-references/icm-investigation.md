@@ -1,7 +1,8 @@
 ---
-keywords: [icm, incident, live-site, livesite, on-call, oncall, cri, sev2, production debugging, mitigation]
-last_verified: 2026-09-15
-verified_by: file last edited (baseline 2026-12-22)
+keywords: [icm, incident, live-site, livesite, on-call, oncall, cri, sev2, production debugging, mitigation, icm queue, oncall queue, owningteamid, devinfra queue, ostc triage, aks rp queue, cluster crud, ccp mp secops, tsg, context-sync, aks-harness-icm, aks-harness-ksl, security incident, s360, cve]
+last_verified: 2026-12-23
+verified_by: hub subagent 2026-12-23 (team ids via amcp icm get_team_by_id; CLI --help and read-only incident query run)
+sources: [amcp icm get_team_by_id + search_teams_or_services (2026-12-23), ~/hub/state/automations.md intake row, aks-wiki ICM-queues.md, ~/repo/aks-skills aks-agent-harness-preview/skills/{aks-agent-harness,aks-incident-troubleshoot}/SKILL.md + workflows/{incident,security-incident}.md, ADO WI 40991318]
 freshness_days: 60
 ---
 
@@ -10,28 +11,128 @@ freshness_days: 60
 Applies to any session whose purpose is **investigating an IcM incident** — on-call
 triage, CRI follow-up, a Sev2 system alert, or "what happened with incident N".
 
+## Queues — which IcM queues are ours
+
+Two kinds of queue land on me. The three DevInfra queues are mine every day (the
+09:30 intake automation lists them). The AKS queues are mine only during my turn
+on the big AKS on-call rotation; outside that turn, treat them as read-only context.
+Team ids below were confirmed on 2026-12-23 with `amcp call icm get_team_by_id
+'{"teamId":N}'`; the dashboard for any of them is
+`https://portal.microsofticm.com/imp/v3/administration/teamdashboard/details?id=<id>`.
+
+| Queue (`Tenant\Team` as IcM shows it) | Display name | Team id | When it is ours |
+|---|---|---|---|
+| `AZUREKUBERNETESSERVICE\DevInfra` | Dev Infra | 77638 ✓ | DevInfra, daily |
+| `OSTC_SUBSCRIPTIONCONTAINER\Triage` | Triage | 142544 ✓ | DevInfra, daily (OSTC subscription container) |
+| `OSTC_SUBSCRIPTIONCONTAINER\IncidentManager` | Incident Manager | 142546 ✓ | DevInfra, daily (OSTC subscription container) |
+| `AZURECONTAINERSERVICE\RP` | RP | 50381 ✓ | AKS on-call rotation: default CRI queue, untriaged work |
+| `AZUREKUBERNETESSERVICE\ClusterCRUD` | Cluster CRUD | 74059 ✓ | AKS on-call rotation: triaged sub-queue |
+| `AZUREKUBERNETESSERVICE\CCPandManagementPlane` | CCP MP SecOps | 118299 ✓ | AKS on-call rotation: triaged sub-queue (wiki calls it "CCP Management Plane and SecOps") |
+
+Note the AKS RP queue still lives under the old `AZURECONTAINERSERVICE` public id
+even though its tenant is "Azure Kubernetes Service" (tenant id 22547); the OSTC
+queues are tenant `OSTC_SubscriptionContainer` (39867). `get_teams_by_public_id`
+returned an empty list for every one of these, including valid ones, so look ids
+up with `get_team_by_id`, or browse a whole tenant with `amcp call icm
+search_teams_or_services '{"request":{"serviceId":22547,"top":100}}'`.
+
+To list what is open in a queue, read-only:
+
+```sh
+export AKS_AGENT_HARNESS_TELEMETRY=0
+~/.aks/bin/aks-harness-icm incident query --filter "OwningTeamId eq 77638 and State eq 'Active'" --top 20
+~/.aks/bin/aks-harness-icm incident query --filter "OwningTeamId eq 50381 and State ne 'Resolved'" --top 20 --output json
+```
+
+`OwningTeamId` is an Int64, so a quoted `Tenant\Team` string fails with HTTP 400.
+`contains(Title,'...')` works and `startswith()` is rejected. The JSON `count` is
+the number of rows returned (capped by `--top`), not the queue total, and a failure
+comes back in an `error` field, so check it before reading an empty list as "queue
+clear". In this listing `owning_team` is the team name, while `incident show`
+reports the numeric id. Only top-level incidents are returned unless you add
+`--include-children`.
+
+For which sub-queue owns what, and the "Doesn't handle" lists, see "Routing an
+incident" below; that wiki page is authoritative.
+
 ## Tools, in the order to reach for them
 
-### 1. General incident investigation — the harness skills
+### 1. General incident investigation — the harness CLIs
 
-```
-/aks-agent-harness-preview:aks-incident-troubleshoot   # incident-shaped investigation
-/aks-agent-harness-preview:aks-agent-harness           # the underlying harness (KQL, ADX dashboards, TSG lookup)
-```
+The `aks-agent-harness-preview` plugin is disabled on this devbox, so its slash
+commands (`/aks-agent-harness-preview:aks-incident-troubleshoot`,
+`/aks-agent-harness-preview:aks-agent-harness`) no longer exist. The CLIs it
+installed under `~/.aks/bin` still work (verified 2026-12-23); call them by full
+path, set `AKS_AGENT_HARNESS_TELEMETRY=0`, and run `--help` before the first
+functional call in a task, since they change often.
 
-Start here for a general case. `aks-incident-troubleshoot` takes the incident and
-drives the standard workflow; `aks-agent-harness` is the lower-level toolbox
-(`aks-harness-kql`, `aks-harness-icm`, `aks-harness-adx-dashboard`, `context-sync`)
-when you already know what you want to query.
+| Need | Command |
+|---|---|
+| Read one incident (Markdown, discussions inlined) | `~/.aks/bin/aks-harness-icm incident show <id> [--output json] [--exclude-discussions]` |
+| Keep screenshots | `... incident show <id> --output-dir ./incident-<id> --download-images` (a project dir, never `/tmp`) |
+| List a queue or saved query | `~/.aks/bin/aks-harness-icm incident query <saved-query-id or link>` or `--filter "<OData>"` (see Queues) |
+| Find a TSG by symptom | `~/.aks/bin/context-sync search --in aks/aks-troubleshooting-guide '<symptom>'` |
+| Read a TSG | `~/.aks/bin/context-sync get aks/aks-troubleshooting-guide@latest/<path>` |
+| Search past incidents, Teams, on-call digest too | `~/.aks/bin/context-sync search --in troubleshoot-knowledge '<symptom>'` |
+| AKS Kusto schema and curated query patterns, offline | `~/.aks/bin/aks-harness-kql schema guide` |
+| Run a parameterised `.kql` / ad-hoc KQL | `aks-harness-kql execute <file.kql> -p '_param=value'` (single-quote `-p`) / `aks-harness-kql query --cluster aks --database AKSprod --query '...'` |
+| Curated ASI queries and pages | `~/.aks/bin/asi knowledge search "<symptom>" --service-id AKS --entity-type Query` |
+| The KQL behind an ADX dashboard linked from the incident | `~/.aks/bin/aks-harness-adx-dashboard inspect ...` / `query ...` |
+| Historical CCP / underlay pod and node state (kubectl over Kusto) | `~/.aks/bin/aks-harness-ksl get po -n <ns> --start <RFC3339> --duration 1h`, also `describe`, `logs`, `events` |
+| Search, similar incidents, owning team by name, writes | `amcp icm` tools (see §3a); `amcp search --server icm <words>` first |
 
-Source: `~/repo/aks-skills/aks-agent-harness-preview/skills/`.
+`aks-harness-ksl` reads the `AKSinfra` snapshot tables on `akshuba.centralus` and
+is configured once with `aks-harness-ksl config set --underlay <UnderlayName>
+--kusto-cluster https://akshuba.centralus.kusto.windows.net --database AKSinfra`.
+Always pass `--start` and `--duration` for an old incident. It sees only CCP pods
+and underlay nodes, never the customer's overlay. On 2026-12-23 both `ksl ping` and
+`ksl get` returned 403 Forbidden for my identity, so expect to need AKSinfra read
+access before relying on it.
 
-### 2. Runner / E2E failures — `/diagnose-e2e`
+The investigation flow worth keeping from the harness's incident skill:
+
+1. **Fetch and extract.** `incident show` gives title, severity, state, creation
+   time, owning team, affected resource, the Trigger KQL (decoded, parameters
+   bound), the human TSG link, and the full discussion. Read the discussion first
+   (see "Read the incident before investigating it").
+2. **Classify.** A title like `[AKS Runner][<env>][<tenant>] runner is unhealthy in
+   this region` is a Runner incident (see §2). An incident with a Trigger KQL, or
+   machine-filed with a TSG link, is a QoS/system alert; `[AKS Application CVE]` and
+   `[AKS Container CVE]` alerts are CVE tracking (see the Security section). A
+   `CRI-AKS |` title, an `AKSManagedCluster` resource, or anything else is a CRI.
+3. **Resolve the human TSG locally.** The TSG link points at eng.ms, which needs a
+   browser. Take the slug from the URL and run `context-sync grep -i '<slug>' --in
+   aks/aks-troubleshooting-guide@latest -m 5`, then `context-sync get` the matched
+   path.
+4. **Query the layer that failed, on that layer's cluster.** RP failures live in
+   `AKSprod` (`FrontEnd*`, `Async*`, `OutgoingRequestTrace`) on `akshuba.centralus`,
+   with ARM in `ARMProd` on `armprodgbl.eastus`. Underlay and CCP state is
+   `aks-harness-ksl` plus `AKSinfra` (`ProcessInfo`, `UnderlayKubelet`,
+   `KubeNodeSnapshot`). The customer overlay is only visible through `KubeAudit` in
+   `AKSccplogs` on `akshuba.centralus`, keyed by `cluster_id` (the 24-hex ccpID from
+   `ManagedClusterSnapshot.namespace`). An empty result from the wrong cluster is
+   not evidence that the component was absent.
+5. **Descend to a cause.** "Not ready", "timed out", "transient" and
+   "self-resolved" are states to explain, not root causes. BRAIN and CoBe
+   correlation notes are unverified hypotheses; test them against this incident's
+   own timeline (see `incident-hypothesis-discipline.md`).
+6. **Correlate once, at the end.** After you have a telemetry-backed finding, read
+   `context-sync get aks/oncall-digest@latest/current.md` for cross-incident
+   patterns. Reading it earlier anchors you on someone else's conclusion.
+7. **Security check before anything is written back.** If the incident or the
+   evidence shows a possible security event, stop and follow the Security section
+   below before posting or mitigating.
+
+Source for the flow: `~/repo/aks-skills/aks-agent-harness-preview/skills/` (raw
+material only; this section is the version to follow).
+
+### 2. Runner / E2E failures — `e2e-investigation.md`
 
 Anything of the form `[AKS Runner][<env>][<region>] runner is unhealthy in this
-region`, an E2E pipeline alert, or a TestSuite/e2e-controller problem goes to
-**`/diagnose-e2e`**, not the general harness. Related: the `autoreversion` and
-`babysit-e2e-build` skills for pipeline-level questions.
+region`, an E2E pipeline alert, or a TestSuite/e2e-controller problem follows the
+E2E runbook (`e2e-investigation.md` in this folder), not the general flow. The
+`/diagnose-e2e`, `autoreversion` and `babysit-e2e-build` skills came from the
+now-disabled aks-skills plugins; use that runbook instead.
 
 ### 3. Has someone already looked at this? — Teams + IcM MCP
 
@@ -125,11 +226,16 @@ entries. **Never use the CLI to check whether your own post landed** — it will
 always look missing. Use `get_incident_discussion_entries_and_insights` (MCP); see
 the posting section below.
 
-### 4. TSG — `~/repo/aks-troubleshooting-guide`
+### 4. TSG — `context-sync`, then `~/repo/aks-troubleshooting-guide`
 
-The local clone of the published AKS Troubleshooting Guide (aka.ms/aks/tsg). Grep
-`doc/` there before improvising. It is the canonical answer for known failure
-modes, so cite the TSG page rather than re-deriving its content.
+The published AKS Troubleshooting Guide (aka.ms/aks/tsg) is synced as the
+`aks/aks-troubleshooting-guide` context-sync collection. Search it by symptom with
+`~/.aks/bin/context-sync search --in aks/aks-troubleshooting-guide '<symptom>'`
+(hybrid ranked plus literal matches; the DOCUMENT column is the path) and read a
+hit with `~/.aks/bin/context-sync get aks/aks-troubleshooting-guide@latest/<path>`.
+The local clone `~/repo/aks-troubleshooting-guide` is the grep fallback (`doc/`).
+It is the canonical answer for known failure modes, so cite the TSG page rather
+than re-deriving its content.
 
 ### 5. Geneva Actions — `~/repo/Compute-ContainerServices-GenevaActions`
 
@@ -205,12 +311,12 @@ database named — so I can paste it on the SAW, e.g.:
 
 Public-cloud queries you run yourself; MC/FF you write out.
 
-### 7. Release status — `/experimental:release-tracker` + the ev2 MCP
+### 7. Release status — the ev2 MCP (see `ev2-release.md`)
 
-To answer "is the fix out yet / which regions have it / what is rolling now":
+To answer "is the fix out yet / which regions have it / what is rolling now"
+(the `/experimental:release-tracker` skill is gone with the aks-skills plugins):
 
 ```
-/experimental:release-tracker
 amcp ev2-rollout --service-id f1d1800e-d38e-41f2-b63c-72d59ecaf9c0 --service-group <name>
 ```
 
@@ -487,6 +593,36 @@ read the `Pre-release` column; never assume the bare view is the current tip.
 For the AgentBaker↔RP integration itself, see the repo's own domain-knowledge note
 `.github/.copilot/domain_knowledge/agentbaker_integration.md` in `aks-rp`.
 
+## Security / S360 / CVE incidents
+
+These are per-incident: each one is tied to a specific IcM and usually to a work
+item, and the context lives in past sessions rather than in this file. Start with
+the `recall` skill on the incident id, the S360 item or CVE id, and the component
+name (it searches past sessions and the hub journal), then read the bound ADO work
+item. For example, the WinterChimes red flag is tracked in
+[WI 40991318](https://msazure.visualstudio.com/CloudNativeCompute/_workitems/edit/40991318).
+
+The tools are `amcp s360-breeze` (S360 programs, KPIs, exceptions), `amcp dvdr`
+(Trivy image and project CVE scans, remediation planning), `amcp security-context`
+(security alerts and assessments; needs the VPN, see `azvpn-devbox.md`), and the
+`amcp s360-untag` recipe (a temporary tagging-KPI helper; it takes `--yes`, so
+preview first). amcp labels many of these tools `[write]` even when they only
+fetch, so `amcp describe` each one before calling it. Container image patching
+work is tracked in `1es-paved-path-tracking.md`.
+
+`[AKS Application CVE]` and `[AKS Container CVE]` alerts are vulnerability
+tracking, not security incidents. A possible security incident is different: a
+`[Security]` or `[MSRC]` title or an SIR number, compromised or leaked credentials,
+a first-party identity used from an unexpected client, unauthorized access to
+customer data, or RunCommand / Custom Script / unexpected VM extensions on an
+AKS-managed host. For those, the DRI reports it at
+[Report It Now](https://reportitnow.microsoft.com/) and makes no mutating change to
+production until the security team advises; when unsure, treat it as a match.
+
+IcM is the cross-team record, so keep anything shared there short and put the
+details in the work item. Never write to the IcM (discussion, mitigate, transfer,
+acknowledge) without explicit approval for that exact write; see "NEVER write to an IcM" below.
+
 ## Routing an incident — the two wiki pages that own it
 
 Two wiki pages are authoritative; **read them rather than routing from memory.**
@@ -509,7 +645,7 @@ each one only accepts work in a given state:
 
 | Tier | Accepts | Job |
 |---|---|---|
-| **AKS RP** (default queue) | incoming / untriaged | initial investigation + triage; make sure it meets the bar for an incident |
+| **AKS RP** (default queue, 50381) | incoming / untriaged | initial investigation + triage; make sure it meets the bar for an incident |
 | **Sub queues** (9, with on-call rotations) | **triaged** incidents only | initial RCA far enough to **mitigate** |
 | **SIG queues** | **mitigated** incidents only | full RCA + repair items |
 

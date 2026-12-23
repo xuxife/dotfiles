@@ -70,7 +70,12 @@ V4", "E2E Build Only (Required)", "E2Ev2 (Default Toggle)", ev2 test builds.
 
 When asked to "monitor and merge once approved", watch with an attached async
 loop (`async-monitoring-pattern.md`). After merge, queue the build and release
-immediately (`ev2-release.md`) and Telegram him on blockers.
+immediately (`ev2-release.md`). Push blockers that need him with
+`~/.local/bin/agent-notify say -kind input "<one sentence>"` and the final
+outcome with `-kind done`. A build stuck at an approval, permit, or
+authorization checkpoint is his action: notify at once and never approve or
+permit it yourself (`1es-pipeline-governance.md`, which also covers MerlinBot
+"missing inventory" disables and Network Isolation build failures).
 
 ## Backport
 

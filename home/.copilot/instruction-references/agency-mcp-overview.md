@@ -10,5 +10,6 @@ freshness_days: 120
 Discover integrations with `amcp search <words>`. Inspect Microsoft/Azure MCP
 tools with `amcp describe <server> <tool>` and invoke one with `amcp call`.
 Agency and the other servers managed by `amcp` are one-shot, not registered
-in the chat context. Where configured, Google Workspace, Google Maps and
-send-only Telegram remain deferred native Copilot MCP tools. GitHub uses `gh`.
+in the chat context. Where configured, Google Workspace and Google Maps
+remain deferred native Copilot MCP tools. GitHub uses `gh`. Phone alerts go
+through Bark (`agent-notify`); the Telegram server was retired on 2026-12-23.

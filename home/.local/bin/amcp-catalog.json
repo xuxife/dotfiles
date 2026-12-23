@@ -78,13 +78,5 @@
     "access": "read",
     "example": "Copilot tool_search: google-maps compute_routes",
     "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
-  },
-  {
-    "server": "telegram-personal",
-    "name": "Telegram personal alert",
-    "purpose": "Send an approved generic alert to the configured Telegram private chat; send-only, no inbox.",
-    "access": "write",
-    "example": "Copilot tool_search: telegram-personal send_message",
-    "reference": "~/.dotfiles/home/.copilot/instructions/personal-progressive-disclosure.instructions.md"
   }
 ]

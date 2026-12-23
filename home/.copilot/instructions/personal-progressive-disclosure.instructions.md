@@ -51,15 +51,16 @@ If routing is unavailable, these runbooks cover the high-risk areas:
 live-site), `managed-sdp-wait-durations.md` (manual mSDP runs, `wait_*`),
 `ccoa-change-freeze.md` (freeze, rollout dates), `privacy-manager-mcp.md`,
 `interactive-az-login.md` (any `az login`), `github-accounts.md`, `repo-index.md`
-(repos, worktrees, clone layout), and `async-monitoring-pattern.md` (any wait).
+(repos, worktrees, clone layout), `async-monitoring-pattern.md` (any wait), and
+`agent-workflow.md` (report format, Bark, human actions, no corp-login browser).
 
-**Urgent notifications:** If a release I asked you to monitor gets blocked or
-fails and needs my attention, use `telegram-personal`'s `send_message` tool to
-alert me in the configured private chat. Send a brief, generic alert and point me
-back to the Copilot session for details. Keep internal release names, links,
-logs, credentials, and other sensitive information out of Telegram. This is
-send-only and requires an active session; do not automatically retry on error or
-timeout, since the message may already have been delivered.
+**Urgent notifications:** Bark (`~/.local/bin/agent-notify`) is the only phone
+channel; Telegram is retired. If something I asked you to monitor gets blocked
+or fails, or a pipeline build sits at an approval, permit, or authorization
+checkpoint, that is a human action: send
+`agent-notify say -kind input "<one sentence>"` right away instead of waiting,
+and never try to approve it yourself. Keep secrets and credentials out of the
+push, and do not retry automatically on error.
 
 Safety-critical rules stay always active:
 

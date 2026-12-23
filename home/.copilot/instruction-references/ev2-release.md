@@ -49,10 +49,14 @@ service's `.pipelines/` YAML rather than guessing.
 
 ## Watch
 
-Poll `_apis/build/builds/<id>/timeline` for stage and approval state ("Task
-Approval service pending" means he must approve — Telegram him), then switch to
-EV2 summaries once the stage starts. Use an attached async loop that exits on a
-terminal state. Report as a table or a Mermaid PR → build → release diagram.
+Poll `_apis/build/builds/<id>/timeline` for stage and approval state, then
+switch to EV2 summaries once the stage starts. "Task Approval service pending",
+`Checkpoint.Approval`, or `Checkpoint.Authorization` (permit) means he must act:
+push `~/.local/bin/agent-notify say -kind input "<one sentence>"` at once, keep
+watching, and never approve or permit yourself (`1es-pipeline-governance.md`).
+Use an attached async loop that exits on a terminal state, and push the final
+outcome with `-kind done`. Report as a table or a Mermaid PR → build → release
+diagram.
 
 ## What the agent cannot do
 
