@@ -470,6 +470,15 @@
   "手机": {
    "same_as": "notify"
   },
+  "决策收件箱": {
+   "terms": [
+    "decision inbox",
+    "inbox_cycle"
+   ],
+   "pin": [
+    "runbook:agent-workflow"
+   ]
+  },
   "browser": {
    "safety": true,
    "terms": [

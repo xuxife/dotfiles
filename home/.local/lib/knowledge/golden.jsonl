@@ -68,3 +68,5 @@
 {"query":"flaky","expect":["runbook:e2e-investigation"],"k":1}
 {"query":"查 IcM","expect":["runbook:icm-investigation"],"k":1}
 {"query":"用 canvas 汇报","expect":["runbook:agent-workflow"],"k":1}
+{"query":"决策收件箱","expect":["runbook:agent-workflow"],"k":1}
+{"query":"Decision Inbox","expect":["runbook:agent-workflow"],"k":1}
