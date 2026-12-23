@@ -210,6 +210,27 @@ class Replay(unittest.TestCase):
         self.assertNotIn(b"NEVER_PERSIST", self.db.read_bytes())
         self.assertFalse(c.share_decision(self.cwd, 4))
 
+    def test_cli_terminal_marker_needs_matching_receipt_and_is_not_report_text(self):
+        payload = self.turn("Vela metrics: I choose SQLite. Next: run tests", "")[0]
+        path = Path(payload["transcriptPath"])
+        events = [json.loads(line) for line in path.read_text().splitlines()]
+        call = {"name": "task_complete", "toolCallId": uid(), "arguments": {"summary": "Tests passed"}}
+        final = events[1]["data"]
+        final["toolRequests"] = [call]
+        receipt = {"toolCallId": call["toolCallId"], "success": True,
+                   "interactionId": final["interactionId"]}
+        for changes in ({"success": False}, {"toolCallId": uid()}, {"interactionId": uid()}, {}):
+            complete = event("tool.execution_complete", receipt | changes, self.start + 51)
+            path.write_text("\n".join(map(json.dumps, [*events[:2], complete, *events[2:]])))
+            self.hook(payload)
+            if changes:
+                self.assertFalse(self.db.exists())
+        self.hook(self.turn("resume Vela metrics", "Noted.", offset=120)[0])
+        lines = self.read("resume Vela metrics")
+        self.assertIn("SQLite", lines)
+        self.assertIn("user stated next: run tests", lines)
+        self.assertNotIn("tests passed", lines)
+
     def test_explicit_share_only_choice_not_step_and_revocation_on_change(self):
         one, _, final = self.turn("Canvas login: I choose Azure CLI. Next: run tests")
         self.hook(one)

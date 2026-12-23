@@ -245,9 +245,10 @@ def _turn(path):
         lines = f.read(MAX_TAIL).split(b"\n")
     if size > MAX_TAIL:
         del lines[0]
-    final = None
+    final = completion = None
     for line in reversed(lines):
-        if b'"user.message"' not in line and b'"assistant.message"' not in line:
+        if (b'"user.message"' not in line and b'"assistant.message"' not in line
+                and (final or completion or b'"tool.execution_complete"' not in line)):
             continue
         if len(line) > 512 * 1024:
             raise ValueError
@@ -255,9 +256,22 @@ def _turn(path):
         data = event["data"]
         if any(obj.get(k) for obj in (event, data) for k in ("agentId", "parentAgentId")):
             continue
+        if event["type"] == "tool.execution_complete":
+            completion = data
         if event["type"] == "assistant.message" and final is None:
-            if data.get("toolRequests") or data.get("chunkCount", 1) > 1:
+            if data.get("chunkCount", 1) > 1:
                 return
+            calls = data.get("toolRequests")
+            if calls:
+                # Noninteractive CLI turns can end with a completion marker
+                # instead of prose. Never treat its arguments or result as facts.
+                if (len(calls) != 1 or calls[0].get("name") != "task_complete"
+                        or not completion or completion.get("success") is not True
+                        or not calls[0].get("toolCallId")
+                        or completion.get("toolCallId") != calls[0]["toolCallId"]
+                        or completion.get("interactionId") != data.get("interactionId")):
+                    return
+                data["content"] = ""
             final = event
         if event["type"] == "user.message":
             if (not final or data.get("source") not in (None, "user") or data.get("automationId")
@@ -328,7 +342,10 @@ def capture(payload):
         if choice is not None:
             _record(db, scope, work, "decision", session, user, choice)
         report, proposed = _extract(final["data"].get("content"), work, False)
-        _record(db, scope, work, "observation", session, final, report, proposed, user, step)
+        # A reader asking for a handoff has not completed the next step.
+        if (choice is not None or report or proposed or step
+                or not (FOLLOW.fullmatch(text) or RESUME.match(text))):
+            _record(db, scope, work, "observation", session, final, report, proposed, user, step)
         reported = binding["reported"] if binding and binding["work"] == work else ""
         _bind(db, scope, session, work, at, reported)
         db.execute("DELETE FROM facts WHERE rev IN (SELECT rev FROM facts WHERE expires<=? LIMIT 32)", (now,))
