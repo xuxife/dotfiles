@@ -586,7 +586,7 @@ def textwrap_short(text, width):
     return text if len(text) <= width else text[: width - 1].rstrip() + "…"
 
 
-def session_hits(q_terms, alias_hits, index, exclude_session=None, limit=2):
+def session_hits(q_terms, alias_hits, index, exclude_session=None, limit=2, cwd=None):
     if not SESSION_DB.exists():
         return []
     cand = [t for t in dict.fromkeys(q_terms) if len(t) > 2]
@@ -617,8 +617,8 @@ def session_hits(q_terms, alias_hits, index, exclude_session=None, limit=2):
                        order by rank limit 200)
                    select s.id, substr(coalesce(s.updated_at, s.created_at),1,10), min(h.r) as r
                    from h join sessions s on s.id = h.session_id
-                   where s.id != ? group by s.id order by r limit 20""",
-                (match, exclude_session or "")).fetchall()
+                   where s.id != ? and (? is null or s.cwd = ?) group by s.id order by r limit 20""",
+                (match, exclude_session or "", cwd, cwd)).fetchall()
             if rows:
                 break
     except sqlite3.Error:
@@ -628,9 +628,13 @@ def session_hits(q_terms, alias_hits, index, exclude_session=None, limit=2):
     today = dt.date.today()
     out = []
     for sid, day, rank in rows:
+        if cwd is not None and not re.fullmatch(r"[0-9a-f-]{36}", sid):
+            continue
         try:
             age = (today - dt.date.fromisoformat(day)).days
-        except ValueError:
+        except (ValueError, TypeError):
+            if cwd is not None:
+                continue
             age = 365
         out.append((rank + 0.02 * age, sid, day))
     out.sort()
@@ -710,6 +714,11 @@ def prompt_lines(hits, notes):
     lines = []
     for hit in hits:
         doc = hit.doc
+        if len(lines) >= 3:
+            # A procedure can fill the brief with three manuals before its
+            # first tool. Keep that discovery command, not another manual.
+            if doc.kind != "tool" or not hit.pinned or any(l.startswith("[tool]") for l in lines):
+                continue
         if doc.kind in HUB_KINDS:
             title = hub_text(doc.title).removeprefix(doc.date).lstrip(" —:-")
             if doc.status:
@@ -734,8 +743,6 @@ def prompt_lines(hits, notes):
             hint = f"[tool] amcp search --server {doc.server} <words>"
             if hint not in lines:
                 lines.append(hint)
-        if len(lines) == 3:
-            break
     return lines + [f"Note: {n}" for n in notes]
 
 
@@ -747,9 +754,20 @@ def cmd_hook():
         if (not prompt or prompt.startswith(SKIP_PROMPTS)
                 or os.environ.get("KL_ROUTER_DISABLE") == "1"):
             return 0
+        from continuity import context_lines
+        session, cwd = data.get("sessionId", ""), data.get("cwd", "")
         hits, sess, notes, matched = route(prompt, limit=6, sessions=False, note_limit=2)
-        log_query("hook", prompt, hits, sess, matched, data.get("sessionId", ""), data.get("cwd", ""))
-        lines = prompt_lines(hits, notes)
+        lines = context_lines(prompt, cwd, session)
+        topics = work_topics(prompt[:3000])
+        if (not lines and topics and len(topics) >= 2 and cwd and os.path.isabs(cwd)
+                and session and not any(h.doc.kind in HUB_KINDS for h in hits)):
+            # A possible earlier discussion is not a work binding. Never
+            # forward excerpts or select one session on an ambiguous match.
+            sess = session_hits(sorted(topics), [], build_index(), session, cwd=cwd)
+            if sess:
+                lines.append("Possible same-workspace history; verify before using: " + " | ".join(sess))
+        log_query("hook", prompt, hits, sess, matched, session, cwd)
+        lines.extend(prompt_lines(hits, notes))
         if lines:
             print(json.dumps({"additionalContext": HOOK_HEADER + "\n" + "\n".join(f"- {l}" for l in lines)},
                              ensure_ascii=False))

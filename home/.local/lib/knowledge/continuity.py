@@ -3,8 +3,9 @@
 Call context_lines(prompt, cwd, session_id) *once* per prompt, before keyword
 routing; a returned revision is marked reported. Scope = exact absolute cwd.
 Example direct user message: "Canvas 登录：我决定用 Azure CLI。下一步：验证登录".
-New chat: "继续上次那个 Canvas 登录的工作". For topics outside SUBJECTS use
-"[work:my-topic] I choose SQLite." and repeat the label in a fresh session.
+New chat: "继续上次那个 Canvas 登录的工作". Other subjects can use a natural
+heading ("Orchid export: I choose SQLite." → "resume Orchid export") or
+an explicit [work:my-topic] label. Only a digest of a custom title is stored.
 Bare follow-ups require a same-session binding less than a day old.
 
 Only literal root-user choices in OPTIONS have confirmed wording. History is
@@ -44,6 +45,8 @@ LABEL = re.compile(r"\[work:([a-z0-9][a-z0-9._-]{0,63})\]", re.I | re.ASCII)
 OPTIONS = ("Azure CLI", "browser login", "SQLite", "JSON", "Markdown", "HTML",
            "Python", "Go", "TypeScript", "option A", "option B")
 DECLARATION = re.compile(r"(?:I (?:choose|chose|decided to use) |我(?:决定(?:使用|用|采用)?|选择|选用)\s*)", re.I)
+RESUME = re.compile(r"^(?:继续|接着|上次|昨天|resume\b|continue\b|pick up\b)\s*"
+                    r"(?:(?:上次|昨天|那个|这个|the\b|previous\b)\s*)*", re.I)
 REPORTS = {
     "tests passed": r"(?:all )?tests passed|测试通过",
     "tests failed": r"tests failed|测试失败",
@@ -70,11 +73,33 @@ def _scope(cwd):
     return _hash(os.path.normpath(cwd))
 
 
+def _named_work(text):
+    """Exact subject only: don't promote arbitrary quoted text to a decision."""
+    parts = re.split(r"[:：]", text, maxsplit=1)
+    if len(parts) == 2 and DECLARATION.match(parts[1].strip()):
+        title, body = parts[0], parts[1].strip()
+    elif RESUME.match(text) and not FOLLOW.fullmatch(text):
+        title = re.sub(r"(?:的工作|的项目|的事情|的任务|[。.！!？?])+$", "", RESUME.sub("", text))
+        body = ""
+    else:
+        return None, ""
+    title = " ".join(title.casefold().split())
+    if not re.fullmatch(r"[\w][\w .-]{3,63}", title) or title in {
+        "user", "assistant", "system", "quoted", "message", "next step", "previous task", "work", "task"
+    }:
+        return None, ""
+    return "topic:" + _hash(title), body
+
+
 def _subjects(text, binding):
     if len(text) > 4096:
         return set()
     labels = {"label:" + _hash(s.lower()) for s in LABEL.findall(text)}
     names = labels or {name for name, pattern in SUBJECTS.items() if re.search(pattern, text, re.I)}
+    if not names:
+        named, _ = _named_work(text)
+        if named:
+            return {named}
     if not names and binding and (FOLLOW.fullmatch(text) or any(_extract(text, binding["work"], True))):
         return {binding["work"]}
     return names
@@ -90,6 +115,10 @@ def _extract(text, work, user):
         return None, ""
     text = text.strip()
     if user:
+        if work.startswith("topic:"):
+            named, body = _named_work(text)
+            if named == work:
+                text = body
         subject = SUBJECTS.get(work, LABEL.pattern)
         text = re.sub(r"^(?:" + subject + r")\s*[:：,，]?\s*", "", text, flags=re.I)
     parts = re.split(r"(?:^|\n|[。.;；]\s*)(?:next(?: step)?|下一步)\s*[:：]\s*", text, flags=re.I)

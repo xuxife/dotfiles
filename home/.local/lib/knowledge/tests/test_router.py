@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 LIB = Path(__file__).resolve().parents[1]
@@ -224,6 +225,24 @@ class HookTest(Fixture):
                       "go ahead", "approved", "yes"):
             with self.subTest(query=query):
                 self.assertEqual(self.prompt(query), "")
+
+    def test_followup_offers_scoped_pointers_without_replaying_history(self):
+        ids = [f"8d4ed7db-28ba-44fa-95e7-{i:012d}" for i in range(3)]
+        with closing(sqlite3.connect(self.tmp / "sessions.db")) as db, db:
+            for sid, cwd in zip(ids, ("/x", "/x", "/other")):
+                db.execute("insert into sessions values (?,?,?,date('now'),date('now'))",
+                           (sid, cwd, "private heading"))
+                db.execute("insert into search_index values (?,?,'turn','1')",
+                           ("violet orchard private body", sid))
+        out = self.run_hook(json.dumps({"sessionId": ids[0], "cwd": "/x",
+                                        "prompt": "继续上次那个 Violet Orchard 的工作"}))
+        self.assertIn(ids[1], out.stdout)
+        for value in ("private", ids[0], ids[2]):
+            self.assertNotIn(value, out.stdout)
+
+    def test_procedure_brief_keeps_the_first_pinned_server(self):
+        ctx = self.prompt("帮我看下这次 release 卡在哪个 region 了")
+        self.assertIn("amcp search --server ev2", ctx)
 
     def test_compact_hook_does_not_drop_guardrails_or_emit_session_excerpts(self):
         ctx = self.prompt("用 canvas 汇报 release IcM Teams 的情况")

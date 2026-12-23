@@ -11,6 +11,31 @@ freshness_days: 90
 These are the working agreements that apply to every task, whatever the topic.
 Topic runbooks (release, E2E, Kusto, IcM, pipelines) are listed in `tool-map.md`.
 
+## Continuing work without a work item
+
+The prompt hook prioritizes relevant hub journal entries and task status on
+follow-ups. Even short topics (`NetIso`, `flaky`, `查 IcM`) can trigger a
+section pointer. `amcp find` still provides the longer list on demand.
+
+The local `agentStop` hook runs
+`python3 -I -B ~/.dotfiles/home/.local/lib/knowledge/continuity.py`.
+The next prompt can pick up a changed decision or an unverified observation
+in the same absolute working directory, with source session and event IDs.
+For example, `Orchid 导出：我决定用 SQLite。下一步：跑测试` can be recalled
+by `继续上次那个 Orchid 导出的工作`. A bare `继续` needs a recent binding
+in that session. `同意` is never a transferable approval. Verify history
+against the current source before acting; no prompts are sent to another chat.
+
+Only a small safe vocabulary of literal choices, reports and next steps is
+persisted with opaque references. Unrecognized wording is not a verified
+decision. A same-workspace search pointer is a lead, not a binding.
+The private `$XDG_STATE_HOME/copilot-continuity/continuity.sqlite3` (default
+`~/.local/state/`) expires observations after 14 days and decisions after 90.
+No background training or automatic rule promotion is implied. For offline
+evaluation, run `python3 -B ~/.dotfiles/home/.local/lib/knowledge/history_replay.py
+--split YYYY-MM-DD --end YYYY-MM-DD` with UTC dates, end exclusive. The
+holdout measures the next tool call, not whether the user's task succeeded.
+
 ## Reporting: scale the format to the amount of information
 
 Pick the lightest format that carries the information. A few facts or a short

@@ -167,6 +167,32 @@ class Replay(unittest.TestCase):
         self.assertIn("outcome unknown", self.read("继续", private["sessionId"]))
         self.assertFalse(self.read("继续"))
 
+    def test_new_subject_through_real_prompt_hook_and_subsequent_revision(self):
+        hook = LIB.parents[2] / ".copilot/hooks/knowledge-router.sh"
+        reader = uid()
+
+        def prompt(text):
+            payload = {"sessionId": reader, "cwd": self.cwd, "prompt": text}
+            out = subprocess.run(["bash", str(hook)], input=json.dumps(payload),
+                                 text=True, capture_output=True, check=True, timeout=5)
+            return json.loads(out.stdout or "{}").get("additionalContext", "")
+
+        one = self.turn("Orchid 导出：我决定用 SQLite。下一步：跑测试")[0]
+        self.hook(one)
+        self.assertNotIn(one["sessionId"], prompt("继续上次那个 Orchid 导入的工作"))
+        self.assertNotIn(one["sessionId"], prompt("同意"))
+        initial = prompt("继续上次那个 Orchid 导出的工作")
+        self.assertIn(one["sessionId"], initial)
+        self.assertIn("SQLite", initial)
+        self.assertIn("user stated next: run tests", initial)
+        self.assertNotIn("Orchid".encode(), self.db.read_bytes())
+        self.assertNotIn("SQLite", prompt("继续"))
+        self.hook(self.turn("Orchid 导出: I choose JSON.", offset=2000)[0])
+        changed = prompt("继续")
+        self.assertIn("JSON", changed)
+        self.assertNotIn("SQLite", changed)
+        self.assertFalse(self.read("resume Orchid 导出", cwd=self.cwd + "-other"))
+
     def test_new_turn_replaces_next_step_and_unknown_choice_retires_stale_answer(self):
         self.hook(self.turn("Canvas login: I choose Azure CLI. Next: run tests")[0])
         two, request, _ = self.turn("Canvas login: Next: review", "Tests passed.", offset=250)
