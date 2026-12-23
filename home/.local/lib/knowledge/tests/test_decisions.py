@@ -56,6 +56,7 @@ class Decisions(unittest.TestCase):
         self.add(1, 2)
         self.refresh()
         self.key = self.jobs.execute("SELECT work,revision FROM jobs").fetchone()
+        self.forms = {}
 
     def add(self, root, ref, mentioned=True, mine=False):
         with self.queue:
@@ -90,17 +91,20 @@ class Decisions(unittest.TestCase):
         self.assertNotIn(CHANNEL, result.stdout)
         if ok is not None:
             self.assertEqual(result.returncode, 0 if ok else 1, result.stdout)
-        return json.loads(result.stdout)
+        response = json.loads(result.stdout)
+        if args and args[0] == "reserve" and result.returncode == 0:
+            self.forms[response["decision"]] = response["requestedSchema"]
+        return response
 
     def write(self, events):
         self.log.write_text("".join(json.dumps(e) + "\n" for e in [self.header, *events]))
 
     def trace(self, decision, choice="A", **extra):
         key = "decision_" + decision
-        props = {key: {"type": "string", "enum": ["A", "B", "defer"]}, "note": {"type": "string"}}
-        args = {"message": PRIVATE, "requestedSchema": {"properties": props}}
+        schema = deepcopy(self.forms.get(decision, {"properties": {key: {"type": "string"}}}))
+        args = {"message": PRIVATE, "requestedSchema": schema}
         reply = {"responseKind": "ask_user", "message": PRIVATE,
-                 "schema": {"type": "object", "properties": deepcopy(props)},
+                 "requestedSchema": {"type": "object", **deepcopy(schema)},
                  "content": {key: choice, **extra}}
         call = uid()
         return [event("tool.execution_start", toolName="ask_user", arguments=args, toolCallId=call),
@@ -154,7 +158,7 @@ class Decisions(unittest.TestCase):
                 (0, "data.toolName", "other"), (0, "agentId", uid()),
                 (1, "data.parentToolCallId", uid()), (1, "data.actor", "agent"),
                 (1, "data.toolCallId", uid()), (1, "data.requestId", "not-a-uuid"),
-                (1, "data.response.message", "different"), (1, "data.response.schema.properties", {}),
+                (1, "data.response.message", "different"), (1, "data.response.requestedSchema.properties", {}),
                 (1, "data.response.responseKind", "approve"), (1, "data.response.declined", True),
                 (2, "data.success", False), (2, "data.sessionId", uid()), (2, "data.cancelled", True),
                 (2, "timestamp", r.i.utc(self.now - 300))):

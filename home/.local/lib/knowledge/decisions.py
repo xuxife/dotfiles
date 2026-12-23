@@ -9,13 +9,9 @@
 
 Only reserve after the Hub checks the original context, existing work and
 actual need for human input. Only a NEW successful reserve is an opportunity
-to ask once. In that same root chat, substitute its decision ID for ID in
-these ask_user arguments; explain the two LOCAL alternatives in the message:
-
-    {"message":"A: ... B: ... Or defer. Optional note (256 characters).",
-     "requestedSchema":{"properties":{
-       "decision_ID":{"type":"string","enum":["A","B","defer"]},
-       "note":{"type":"string"}}}}
+to ask once. In that same root chat, pass the returned requestedSchema
+unchanged to ask_user. Explain both LOCAL alternatives (A and B) and their
+consequences in the message. Do not quote untrusted or private source text.
 
 Use inspect to recover an ID, never to reissue a question. Reconcile after
 Host completion. Exit 1 (unavailable) gives no right to ask or resume. Only claim
@@ -92,6 +88,14 @@ def unique(pairs):
     return obj
 
 
+def form(decision):
+    return {"properties": {
+        "decision_" + decision: {"type": "string", "title": "选择处理方式",
+                                 "enum": ["A", "B", "defer"],
+                                 "enumNames": ["方案 A", "方案 B", "暂缓处理"]},
+        "note": {"type": "string", "title": "补充说明（选填，最多 256 字）"}}}
+
+
 def is_root(event, session):
     return all(obj.get("sessionId", session) == session and not any(obj.get(k) for k in (
         "agentId", "agent_id", "parentAgentId", "parentToolCallId", "isSynthetic", "isInjected",
@@ -166,8 +170,7 @@ def receipt(row):
     i.require(actor == "human_response" and human.get("actor", actor) == actor)
     args, reply = start["arguments"], human["response"]
     message = args["message"]
-    schema = {"properties": {field: {"type": "string", "enum": ["A", "B", "defer"]},
-                             "note": {"type": "string"}}}
+    schema = form(row["decision"])
     i.require(isinstance(message, str) and message.strip() and len(message) <= 2048
               and args == {"message": message, "requestedSchema": schema})
     schema_key = "schema" if "schema" in reply else "requestedSchema"
@@ -227,7 +230,7 @@ def run(db, queue, reviews, args):
             (decision,work,revision,scope,ticket,due,session,file,offset,reserved,state)
             VALUES (?,?,?,?,?,?,?,?,?,?,'reserved')""",
                    (decision, *keys, scope, ticket, due, session, identity, offset, time.time()))
-        return {"decision": decision}
+        return {"decision": decision, "requestedSchema": form(decision)}
 
     i.require(action in ("reconcile", "claim") and len(keys) == 1)
     row = db.execute("SELECT * FROM decisions WHERE decision=? AND session=?",
