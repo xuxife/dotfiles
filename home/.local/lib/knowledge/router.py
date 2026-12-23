@@ -7,6 +7,7 @@ Entry points:
   router.py hook            Copilot userPromptSubmitted hook (stdin JSON -> additionalContext)
   amcp find --eval          golden routing eval (golden.jsonl next to this file)
   amcp find --misses        zero-hit / weak queries from the local query log
+  amcp find --corrections   local review pointers for possible standing workflow feedback
   amcp find --stale         artifacts whose last_verified is missing or too old
 
 Everything here is read-only and offline: no network, no MCP discovery.
@@ -675,6 +676,7 @@ def cmd_find(argv):
     p.add_argument("--no-aks", action="store_true", help="exclude the ~/repo/aks-skills fallback")
     p.add_argument("--eval", action="store_true", help="run the golden routing eval")
     p.add_argument("--misses", action="store_true", help="summarize zero-hit/weak queries from the log")
+    p.add_argument("--corrections", action="store_true", help="find possible workflow corrections for review, not rules")
     p.add_argument("--stale", action="store_true", help="list runbooks/skills past their freshness")
     p.add_argument("--since-hours", type=float, default=36)
     p.add_argument("--verbose", "-v", action="store_true")
@@ -683,6 +685,10 @@ def cmd_find(argv):
         return cmd_eval(o.verbose)
     if o.misses:
         return cmd_misses(o.since_hours)
+    if o.corrections:
+        if not 0 < o.since_hours <= 24 * 3650:
+            p.error("--since-hours must be positive and at most 10 years")
+        return cmd_corrections(o.since_hours)
     if o.stale:
         return cmd_stale()
     query = " ".join(o.words).strip()
@@ -802,6 +808,17 @@ def cmd_eval(verbose=False):
     n = len(cases) or 1
     print(f"routing eval: {passed}/{len(cases)} passed ({100 * passed / n:.0f}%), MRR {rr / n:.2f}")
     return 0 if passed == len(cases) else 1
+
+
+def cmd_corrections(since_hours):
+    from history_replay import correction_candidates
+    end = dt.datetime.now(dt.timezone.utc)
+    counts, rows = correction_candidates(HOME / ".copilot", end - dt.timedelta(hours=since_hours), end)
+    gaps = {k: counts[k] for k in ("state_unavailable", "bad_header", "directory_errors",
+                                  "unreadable", "oversized", "malformed") if counts[k]}
+    print(json.dumps({"review_only": True, "scanned": counts["scanned"], "direct": counts["direct"],
+                      "duplicates": counts["duplicates"], "gaps": gaps, "candidates": rows}))
+    return 1 if gaps else 0
 
 
 def cmd_misses(since_hours):

@@ -36,6 +36,13 @@ evaluation, run `python3 -B ~/.dotfiles/home/.local/lib/knowledge/history_replay
 --split YYYY-MM-DD --end YYYY-MM-DD` with UTC dates, end exclusive. The
 holdout measures the next tool call, not whether the user's task succeeded.
 
+`amcp find --corrections --since-hours 36` is a local review queue for
+possible standing workflow feedback, including later turns in long sessions.
+It returns topic labels and source session/event IDs, never the messages.
+Nonzero exit with `gaps` means partial coverage, not a clean scan. Review
+the original user turn, its scope and any newer correction before proposing
+a change. A candidate is not policy, a permission, or evidence of success.
+
 ## Reporting: scale the format to the amount of information
 
 Pick the lightest format that carries the information. A few facts or a short

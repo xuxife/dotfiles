@@ -135,7 +135,7 @@ def timestamp(value):
     return None
 
 
-def events(stream, counts):
+def raw_events(stream, counts):
     while line := stream.readline(MAX_LINE + 1):
         counts["lines"] += 1
         if len(line) > MAX_LINE:
@@ -149,12 +149,103 @@ def events(stream, counts):
                 data = event.get("data", {})
                 when = timestamp(event.get("timestamp"))
                 if when and isinstance(kind, str) and isinstance(data, dict):
-                    yield when, kind, data, bool(event.get("agentId") or data.get("parentToolCallId"))
+                    yield when, event
                     continue
             except (AttributeError, ValueError, RecursionError):
                 pass
             counts["malformed"] += 1
         yield None
+
+
+def events(stream, counts):
+    for record in raw_events(stream, counts):
+        if record is None:
+            yield None
+            continue
+        when, event = record
+        data = event.get("data", {})
+        yield when, event["type"], data, bool(event.get("agentId") or data.get("parentToolCallId"))
+
+
+STANDING = re.compile(
+    r"以后|今后|将来|下次|记住|记一下|记下来|记到|不要再|不用再|不需要我再|"
+    r"\b(?:going forward|from now on|next time|always|never|remember to)\b", re.I | re.ASCII)
+WORKFLOW = {
+    "verification": r"验证|测试|验收|\b(?:verify|verification|tests?|e2e)\b",
+    "reporting": r"表格|汇报|格式|画图|\b(?:tables?|mermaid|html|canvas|markdown|reporting)\b",
+    "tools": r"工具|浏览器|命令行|\b(?:amcp|cli|mcp|gh|kubectl|browser)\b",
+    "delivery": r"提交|发布|合并|推送|\b(?:git|pr|commit|push|merge|release|pipeline)\b",
+    "coordination": r"会话|通知|审批|工作项|工作流|\b(?:session|workflow|work item|runbook|skill|bark)\b",
+}
+
+
+def correction_candidates(base, since, until):
+    """Locate possible standing feedback, including mid-session turns. Never infer rules."""
+    from continuity import _workspace_tabs
+
+    counts = Counter()
+    logs = inventory(base, counts)
+    candidates = []
+    for sid, path in logs.items():
+        try:
+            if path.stat().st_mtime < since.timestamp():
+                continue
+            with path.open("rb") as f:
+                if not header(f, sid):
+                    counts["bad_header"] += 1
+                    continue
+                f.seek(0)
+                counts["scanned"] += 1
+                for record in raw_events(f, counts):
+                    if record is None:
+                        continue
+                    when, event = record
+                    data = event.get("data", {})
+                    if when >= until:
+                        break
+                    if any(obj.get(k) for obj in (event, data) for k in
+                           ("agentId", "parentAgentId", "parentToolCallId", "isSynthetic", "isInjected")):
+                        continue
+                    if any(obj.get(k) for obj in (event, data) for k in ("automationId", "isAutomation")):
+                        break
+                    if event["type"] == "session.start" and (data.get("forkedFrom") or data.get("parentSessionId")):
+                        break
+                    if event["type"] != "user.message":
+                        continue
+                    if data.get("source") in ("automation", "scheduled", "scheduler", "cron"):
+                        break
+                    if when < since or data.get("source") not in (None, "user"):
+                        continue
+                    text = data.get("content")
+                    attachments = data.get("attachments") or []
+                    if (not isinstance(text, str) or data.get("delivery", "idle") != "idle"
+                            or not isinstance(attachments, list) or not all(map(_workspace_tabs, attachments))
+                            or not isinstance(event.get("id"), str) or not UUID.fullmatch(event["id"])):
+                        continue
+                    text = text.strip()
+                    counts["direct"] += 1
+                    if (len(text) > 500 or text.startswith("/") or not STANDING.search(text)
+                            or re.search(r"""[<>"'“”‘’「」`]|https?://|示例|引用|转述|自动化|scheduled automation""", text, re.I)):
+                        continue
+                    # A question elsewhere in the turn isn't necessarily part
+                    # of a correction. Keep topic and directive on one line.
+                    feedback = [line for line in text.splitlines()
+                                if STANDING.search(line) and not re.search(r"[?？]", line)]
+                    topics = [name for name, pattern in WORKFLOW.items()
+                              if any(re.search(pattern, line, re.I | re.ASCII) for line in feedback)]
+                    if topics:
+                        keys = fingerprints(text, identifier(data.get("interactionId"))) or {digest(text)}
+                        candidates.append((when, sid, event["id"], topics, keys))
+        except OSError:
+            counts["unreadable"] += 1
+    seen, rows = set(), []
+    for when, sid, eid, topics, keys in sorted(candidates):
+        if seen & keys:
+            counts["duplicates"] += 1
+            continue
+        seen.update(keys)
+        rows.append({"at": when.isoformat(), "session": sid, "event": eid, "topics": topics})
+    return counts, rows
 
 
 def header(stream, sid):

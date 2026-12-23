@@ -5,7 +5,7 @@ Tokens come from the azureauth cache (silent). Keeps zero MCP context in chat.
 
 Usage:
   amcp --help
-  amcp find <words> [--json] [--eval | --misses | --stale]
+  amcp find <words> [--json] [--eval | --misses | --corrections | --stale]
   amcp search <words> [--server S] [--refresh]
   amcp describe <server> <tool>
   amcp tools <name> [--full] [-- mcp-args...]
@@ -2230,6 +2230,7 @@ HELP = """Usage: amcp <command>
 
   find <words> [--json]                         Route a task: runbooks, skills, tools, notes, past sessions
   find --eval | --misses | --stale              Knowledge-loop maintenance (golden eval, zero-hit log, aging)
+  find --corrections [--since-hours 36]         Local workflow feedback pointers for review only
   search <words> [--server S] [--refresh]        Find tools and local integrations
   describe <server> <tool>                      Inspect parameters, access and example
   call <server> <tool> '<json>' [-- mcp-args...]  Invoke; JSON defaults to '{}'

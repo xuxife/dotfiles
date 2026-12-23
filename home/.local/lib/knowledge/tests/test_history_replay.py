@@ -1,13 +1,17 @@
 """Synthetic, in-memory fixtures only. No access to the developer's history."""
 
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import sys
+import tempfile
 import unittest
+import uuid
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -42,6 +46,45 @@ class MemoryLog:
 
 
 class ReplayTests(unittest.TestCase):
+    def test_review_pointers_find_late_feedback_without_exporting_text(self):
+        with tempfile.TemporaryDirectory() as home:
+            sid = str(uuid.uuid4())
+            path = Path(home) / ".copilot/session-state" / sid / "events.jsonl"
+            path.parent.mkdir(parents=True)
+            when = datetime.now(timezone.utc) - timedelta(minutes=1)
+            feedback = "还有问题吗？\n以后用table汇报 PRIVATE_TEXT"
+
+            def record(kind="user.message", **data):
+                return {"timestamp": when.isoformat(), "id": str(uuid.uuid4()), "type": kind, "data": data}
+
+            actual = record(content=feedback)
+            entries = [record("session.start", sessionId=sid), record(content="other topic"),
+                       record("session.resume"), record(content="other", transformedContent=feedback),
+                       record(content=feedback, source="external"),
+                       record(content=feedback, attachments=[{"type": "file"}]),
+                       dict(record(content=feedback), parentAgentId="child"),
+                       dict(record(content=feedback), isInjected=True),
+                       record(content="“" + feedback + "”"), record(content=feedback + "?"),
+                       actual, record(content=feedback), record(content="Always run tests", automationId="auto")]
+            path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+
+            def run():
+                return subprocess.run([sys.executable, "-B", str(Path(replay.__file__).with_name("router.py")),
+                                       "find", "--corrections"], text=True, capture_output=True,
+                                      env=dict(os.environ, HOME=home))
+
+            result = run()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["candidates"], [{"at": when.isoformat(), "session": sid,
+                                                     "event": actual["id"], "topics": ["reporting"]}])
+            self.assertEqual(report["duplicates"], 1)
+            self.assertNotIn("PRIVATE_TEXT", result.stdout + result.stderr)
+            path.write_text(path.read_text().replace('"session.resume"', 'BAD'))
+            partial = run()
+            self.assertNotEqual(partial.returncode, 0)
+            self.assertEqual(json.loads(partial.stdout)["gaps"], {"malformed": 1})
+
     def extract(self, lines):
         return list(replay.extract(BytesIO(b"".join(lines)), "s", DAY, DAY + timedelta(days=1),
                                    set(), Counter()))
