@@ -14,6 +14,8 @@ The first attempt anchors one hour of history. Successful scans overlap by
 15 minutes for late indexing. AKS roots get seven extra days of lookback;
 Teams search additionally checks direct <at> tags on individual hits. This
 is not full mailbox or chat history. Search coverage depends on the index.
+Personal Notes are not incoming mentions. When pagination stalls, require
+complete smaller windows covering all observed IDs, or hold the checkpoint.
 
 Investigator handoff: open ~/.local/state/runtime-intake/events.sqlite3
 with SQLite mode=ro. `progress` stores UTC epoch checkpoints. `queue` groups by
@@ -236,31 +238,57 @@ def channel(call, team, space, names, start, end, targets=None):
 
 
 def search(call, term, start, end):
-    query = f'"{term}" AND sent>={utc(start)} AND sent<{utc(end)}'
-    offset = 0
-    for _ in range(40):
-        page = check(call("teams", "SearchTeamMessagesQueryParameters",
-                          {"queryString": query, "from": offset, "size": 25}))
-        result, = check(json.loads(page["rawResponse"]))["value"]
-        container, = check(result)["hitsContainers"]
-        more = check(container)["moreResultsAvailable"]
-        total = container["total"]
-        require(type(total) is int and total >= 0)
-        hits = container.get("hits", [] if total == 0 else None)
-        require(type(more) is bool and isinstance(hits, list) and (hits or not more))
-        for hit in hits:
-            yield check(check(hit)["resource"])
-        offset += len(hits)
-        if not more:
-            require(total <= offset, "partial")
-            return
-    raise Degraded("page-limit")
+    budget = 40
+
+    def window(left, right):
+        nonlocal budget
+        query = f'"{term}" AND sent>={utc(left)} AND sent<{utc(right)}'
+        offset = 0
+        expected = 0
+        rows = {}
+        while budget:
+            budget -= 1
+            page = check(call("teams", "SearchTeamMessagesQueryParameters",
+                              {"queryString": query, "from": offset, "size": 25}))
+            result, = check(json.loads(page["rawResponse"]))["value"]
+            container, = check(result)["hitsContainers"]
+            more = check(container)["moreResultsAvailable"]
+            total = container["total"]
+            require(type(total) is int and total >= 0)
+            expected = max(expected, total)
+            # A stalled continuation can omit hits entirely, even at nonzero total.
+            hits = container.get("hits", [] if offset or total == 0 else None)
+            require(type(more) is bool and isinstance(hits, list))
+            previous = len(rows)
+            for hit in hits:
+                row = check(check(hit)["resource"])
+                space = row["chatId"]
+                if space != "48:notes":
+                    identifier(space, SPACE)
+                rows[space, identifier(row["id"], MID)] = row
+            offset += len(hits)
+            if not more and expected <= len(rows):
+                return rows
+            if more and len(rows) > previous:
+                continue
+            # Search may promise another page but return no more hits.
+            # Split on sent time; createdDateTime can round across a split.
+            require(right - left > 1 and rows, "partial")
+            middle = (left + right) // 2
+            halves = window(left, middle) | window(middle, right)
+            require(rows.keys() <= halves.keys(), "partial")
+            return halves
+        raise Degraded("page-limit")
+
+    yield from window(start, end).values()
 
 
 def mentions(call, names, start, end):
     channels = {}
     chats = set()
     for row in search(call, min(names, key=lambda x: (len(x), x)), start, end):
+        if row["chatId"] == "48:notes":
+            continue
         when = timestamp(row["createdDateTime"])
         require(start <= when < end)
         ref = identifier(row["id"], MID)

@@ -238,6 +238,40 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(self.progress("teams-mentions"), (NOW, "ok"))
         self.assertFalse(self.db.execute("SELECT 1 FROM queue WHERE space=?", (CHAT,)).fetchone())
 
+    def test_stalled_search_splits_without_losing_hits_or_reading_personal_notes(self):
+        chat = dict(message("5", -30), chatId=CHAT)
+        notes = dict(message("6", -2000), chatId="48:notes")
+        calls = []
+
+        def read(server, tool, args):
+            if tool != "SearchTeamMessagesQueryParameters":
+                calls.append(args["chatId"])
+                return self.fixture(server, tool, args)
+            query = args["queryString"]
+            if query.endswith(i.utc(NOW-1800)):
+                rows, more, total = [notes], False, 1
+            elif "sent>=" + i.utc(NOW-1800) in query:
+                rows, more, total = ([] if omit else [chat]), False, int(not omit)
+            else:
+                rows, more, total = ([] if args["from"] else [notes, chat]), True, 3
+            container = {"hits": [{"resource": row} for row in rows],
+                         "moreResultsAvailable": more, "total": total}
+            if args["from"] and omit:
+                del container["hits"]
+                container["total"] = 0
+                container["moreResultsAvailable"] = False
+            return {"rawResponse": json.dumps({"value": [{"hitsContainers": [container]}]})}
+
+        omit = True
+        i.scan(self.db, NOW, read, sources=("teams-mentions",))
+        self.assertEqual(self.progress("teams-mentions"), (None, "partial"))
+        self.assertFalse(calls)
+        omit = False
+        i.scan(self.db, NOW, read, sources=("teams-mentions",))
+        self.assertEqual(self.progress("teams-mentions"), (NOW, "ok"))
+        self.assertEqual(calls, [CHAT])
+        self.assertEqual(i.status(self.db)["events"], 1)
+
     def test_sql_abort_between_events_and_checkpoint_rolls_back(self):
         self.db.executescript("""
             CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint ON progress
