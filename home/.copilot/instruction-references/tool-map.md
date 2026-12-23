@@ -36,7 +36,7 @@ Check `agency-mcp-server-notes.md` before retrying these.
 | `geneva-monitoring` | calls time out waiting on auth | no known fix; use `amcp kusto` on the Geneva-backed tables instead |
 | `geneva-actions`, `dgrep` | not signed in | a dSTS / browser sign-in by the user |
 | `datapedia` | `login-required` | the user runs `amcp datapedia-login` (opens a browser) |
-| `kubectl` contexts `hub`, `devwestus2` | API address no longer resolves | stale; only `msfteastus` was verified |
+| `kubectl` legacy `aks-pipelines-*`, `dev-australiaeast`, `testaustralia`, `test-*`, `prodeastus` contexts | API unreachable (`hub`, `devwestus2` already deleted 2026-12-23) | treat as stale; the `msft*` underlay contexts are the live ones |
 | `fx` profile lookups | 404 upstream | posts and threads still work |
 
 If `amcp` reports `consent-required` for a server that worked before, delete
