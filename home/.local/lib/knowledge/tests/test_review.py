@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -43,6 +44,10 @@ def letter(row, body, mine=False):
             "body": body if isinstance(body, dict) else {"contentType": "text", "content": body}}
 
 
+def projection(*rows):
+    return {"hasMoreResults": False, "rawResponse": json.dumps({"value": rows})}
+
+
 class Review(unittest.TestCase):
     def setUp(self):
         self.folder = Path("review-" + uuid.uuid4().hex)
@@ -54,6 +59,7 @@ class Review(unittest.TestCase):
             self.queue.executemany("INSERT INTO progress VALUES (?,0,?,'ok')",
                                    [(s, NOW) for s in r.i.SOURCES])
         self.calls = []
+        self.mail_reads = []
         self.rows = {}
         self.page = {}
         self.profile = {"mail": OWN, "proxyAddresses": ["SMTP:" + OWN, "smtp:" + ALIAS]}
@@ -73,7 +79,7 @@ class Review(unittest.TestCase):
         self.add("mail", "", "", root, ref, NOW-100+num, 0, 0)
         row = letter({"id": ref, "conversationId": root,
                       "receivedDateTime": r.i.utc(NOW-100+num)}, body, mine)
-        self.rows[ref] = {"message": "Read completed", "data": row}
+        self.rows[ref] = row
         return row
 
     def tag(self, num, body=ASK):
@@ -88,7 +94,16 @@ class Review(unittest.TestCase):
             return self.profile
         if tool == "ListChannelMessageReplies":
             return self.page
-        return self.rows[args.get("id", args.get("messageId"))]
+        if tool == "SearchMessagesQueryParameters":
+            query = args["queryParameters"]
+            start = r.i.timestamp(query.split("receivedDateTime ge ")[1].split()[0])
+            end = r.i.timestamp(query.split("receivedDateTime lt ")[1].split()[0])
+            self.assertEqual(end - start, 1)
+            refs = self.queue.execute("""SELECT ref FROM events WHERE service='mail'
+                AND occurred>=? AND occurred<?""", (start, end)).fetchall()
+            self.mail_reads.extend(ref for ref, in refs)
+            return projection(*(self.rows[ref] for ref, in refs))
+        return self.rows[args["messageId"]]
 
     def scan(self, now=NOW, **kwargs):
         with patch.object(r.i, "DB", (self.folder / "queue").resolve()):
@@ -145,20 +160,20 @@ class Review(unittest.TestCase):
         self.page["replies"] = [message(2, ASK)]
         self.assertEqual(self.scan(NOW+120), {"pending": 1})
 
-    def test_mail_preview_screen_and_actual_get_message_envelope(self):
+    def test_mail_preview_screen_and_graph_projection(self):
         def read(server, tool, args):
             messages = []
             for n, preview in enumerate(("Routine digest", "请确认", "FYI", "Routine digest", "Please check")):
                 ref, root = str(n).zfill(16), str(min(n, 3)).zfill(16)
                 row = {"id": ref, "conversationId": root, "receivedDateTime": r.i.utc(NOW-30+n)}
                 messages.append(dict(row, bodyPreview=preview, importance="normal"))
-                self.rows[ref] = {"message": "Read completed", "data": letter(row, preview)}
+                self.rows[ref] = letter(row, preview)
             return {"hasMoreResults": False, "rawResponse": json.dumps({"value": messages})}
 
         r.i.scan(self.queue, NOW, read, sources=("mail",))
         self.assertEqual(self.scan(), {"pending": 1, "uncertain": 1})
         self.assertEqual(self.current(), {str(1).zfill(16): "pending", str(4).zfill(16): "uncertain"})
-        self.assertEqual(sum(tool == "GetMessage" for _, tool, _ in self.calls), 3)
+        self.assertEqual(len(self.mail_reads), 3)
         for db in (self.queue, self.db):
             self.assertNotIn("请确认", "".join(db.iterdump()))
         self.assertEqual(self.scan(), {})
@@ -180,7 +195,6 @@ class Review(unittest.TestCase):
             ({"toRecipients": [person(OWN + ", " + AUTHOR)]}, "uncertain"),
             ({"ccRecipients": None}, "uncertain"),
             ({"sentDateTime": r.i.utc(NOW+1)}, "uncertain"),
-            ({"receivedDateTime": None}, "uncertain"),
             ({"isDraft": True}, "uncertain"),
             ({"@odata.type": "#microsoft.graph.eventMessage"}, "uncertain"),
             ({"body": "On Wednesday someone wrote:\nPlease check"}, "uncertain"),
@@ -211,12 +225,39 @@ class Review(unittest.TestCase):
                         dict(self.profile, partial=True)):
             self.profile = profile
             self.calls.clear()
-            self.scan(recheck_partial=True)
+            changes = self.scan(recheck_partial=True)
+            if isinstance(profile, r.i.Degraded):
+                self.assertEqual(changes["profile_auth"], 1)
             self.assertEqual(r.summary(self.db, {})["current"], {"uncertain": 2, "partial": 2})
             self.assertEqual([call for call in self.calls if call[1] == "GetMyDetails"],
                              [("m365-user", "GetMyDetails", {"select": "mail,proxyAddresses"})])
         self.profile = {"data": {"mail": OWN, "proxyAddresses": ["SMTP:" + OWN]}}
         self.assertEqual(self.scan(recheck_partial=True), {"pending": 2})
+
+    def test_live_profile_prefix_is_scoped_to_get_my_details(self):
+        text = "Current user profile retrieved successfully.\n" + json.dumps(self.profile)
+        output = json.dumps({"content": [{"type": "text", "text": text}]}).encode()
+        result = subprocess.CompletedProcess([], 0, output, b"")
+        with patch.object(r.i.subprocess, "run", return_value=result):
+            self.assertEqual(r.mail_addresses(r.i.amcp, {}), {OWN, ALIAS})
+            with self.assertRaises(r.i.Degraded):
+                r.i.amcp("mail", "SearchMessagesQueryParameters", {})
+
+    def test_mail_projection_checks_pagination_and_exact_identity_before_using_body(self):
+        row = self.add_mail(1, "FYI")
+        other = {**row, "id": "x" * 16, "body": "Please review private text"}
+        def detail(page):
+            return r.mail_detail(lambda *_: page, self.queue, row["conversationId"], row["id"])
+
+        self.assertEqual(detail(projection(other, row)), row)
+        for page in (projection(other), projection(row, row), projection(),
+                     projection(dict(row, receivedDateTime=r.i.utc(NOW))),
+                     projection(dict(row, receivedDateTime=None)),
+                     dict(projection(row), hasMoreResults=True),
+                     {"hasMoreResults": False, "rawResponse": json.dumps(
+                         {"value": [row], "@odata.nextLink": "incomplete"})}):
+            with self.assertRaises(r.i.Degraded):
+                detail(page)
 
     def test_mail_reply_needs_a_later_linked_sent_message_not_a_conversation(self):
         def pair(n):
@@ -245,7 +286,7 @@ class Review(unittest.TestCase):
         for _ in range(7):
             self.scan()
         counts = r.summary(self.db, {})["current"]
-        self.assertEqual(counts, {"self-replied": 1, "uncertain": 12, "partial": 2})
+        self.assertEqual(counts, {"self-replied": 1, "uncertain": 11, "partial": 1, "awaiting_review": 1})
         self.assertEqual(self.db.execute("""SELECT ref,evidence,coverage FROM candidates
             WHERE status='self-replied'""").fetchall(), [(sent["id"], "reply", "ingested")])
         self.assertNotIn("example.test", "".join(self.db.iterdump()))
@@ -354,7 +395,7 @@ class Review(unittest.TestCase):
             self.queue.execute("UPDATE progress SET checkpoint=?", (NOW+r.FRESH,))
         self.add_mail(5, "Please review", 5)
         self.assertEqual(self.scan(NOW+r.FRESH), {"pending": 1})
-        self.assertEqual([int(args["id"]) for _, t, args in self.calls if t == "GetMessage"], [4, 5])
+        self.assertEqual([int(ref) for ref in self.mail_reads[-2:]], [4, 5])
 
     def test_no_partial_conversation_or_cross_thread_fallback(self):
         for n in range(4):

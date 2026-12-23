@@ -15,7 +15,9 @@ previews is examined. A negative preview is not proof of resolution.
 Mail coverage `ingested` means only that all locally queued refs for this
 conversation were read, not that Sent Items was searched or that no later
 reply exists. A direct ask is an observation, not an unanswered-work verdict.
-Even a linked sent reply isn't resolution.
+Even a linked sent reply isn't resolution. GetMessage flattens senders and
+omits draft, Bcc and header evidence. Use one-second Graph projections
+with exact message, conversation and timestamp checks instead.
 `changes` counts newly recorded revisions and this run's failures. `current`
 includes unchanged and waiting work. Exit 1 on partial or outstanding work,
 including during a retry cooldown; never assume an empty delta means success.
@@ -140,13 +142,13 @@ def smtp(value):
         return value.lower()
 
 
-def mail_addresses(call):
+def mail_addresses(call, counts):
     """Only Graph mailbox addresses, not display names or sign-in aliases."""
     try:
         response = complete(call("m365-user", "GetMyDetails", {"select": "mail,proxyAddresses"}))
         profile = complete(response.get("data", response))
-    except (i.Degraded, KeyError, ValueError, TypeError, AttributeError, OSError,
-            OverflowError, RecursionError):
+    except i.Degraded as error:
+        counts["profile_" + error_kind(error)] += 1
         return set()
     primary = smtp(profile.get("mail"))
     proxies = profile.get("proxyAddresses")
@@ -185,7 +187,6 @@ def mail_parties(row):
 
 
 def linked_reply(ask, reply):
-    # Graph normally requires $select for headers; GetMessage has no such option.
     # Never substitute a subject, conversation ID, References or quoted text.
     parent, child = ask.get("internetMessageId"), reply.get("internetMessageId")
     if parent == child or not all(isinstance(mid, str) and re.fullmatch(r"<[^<>\s@]+@[^<>\s@]+>", mid)
@@ -196,19 +197,32 @@ def linked_reply(ask, reply):
             <= i.timestamp(ask["receivedDateTime"]) < i.timestamp(reply["sentDateTime"]))
 
 
-def mail(call, ids, root, count, latest, evidence, addresses):
+def mail_detail(call, queue, root, ref):
+    when, = queue.execute("""SELECT occurred FROM events
+        WHERE service='mail' AND space='' AND root=? AND ref=?""", (root, ref)).fetchone()
+    query = ("?$select=id,conversationId,receivedDateTime,sentDateTime,lastModifiedDateTime,"
+             "isDraft,from,sender,toRecipients,ccRecipients,bccRecipients,internetMessageId,"
+             "internetMessageHeaders,body&$filter="
+             f"receivedDateTime ge {i.utc(int(when))} and receivedDateTime lt {i.utc(int(when)+1)}"
+             " and isDraft eq false&$top=2")
+    page = complete(call("mail", "SearchMessagesQueryParameters", {"queryParameters": query}))
+    rows = complete(json.loads(page["rawResponse"]))["value"]
+    i.require(page["hasMoreResults"] is False and isinstance(rows, list) and len(rows) <= 2, "partial")
+    matches = [row for row in rows if complete(row)["id"] == ref]
+    i.require(len(matches) == 1, "mismatch")
+    row, = matches
+    i.require(row["conversationId"] == root, "mismatch")
+    if not row.get("receivedDateTime") or i.timestamp(row["receivedDateTime"]) != when:
+        raise i.Degraded("mismatch")
+    return row
+
+
+def mail(call, queue, ids, root, count, latest, evidence, addresses):
     if count > MAIL_LIMIT:
         return "uncertain", "limited", "partial"
     rows, values = [], []
     for ref in ids:
-        response = complete(call("mail", "GetMessage", {"id": ref}))
-        # GetMessage puts a human-readable success string in "message"
-        # and the structured mail in "data".
-        row = response.get("data", response.get("message", response))
-        if "data" in response and isinstance(row, str) and row.lstrip().startswith("{"):
-            row = json.loads(row)
-        complete(row)
-        i.require(row["id"] == ref and row["conversationId"] == root, "mismatch")
+        row = mail_detail(call, queue, root, ref)
         if (row.get("isDraft") is not False
                 or row.get("@odata.type", "#microsoft.graph.message") != "#microsoft.graph.message"):
             return "uncertain", "unverified", "partial"
@@ -306,10 +320,17 @@ def teams(call, team, space, root, ref, count, names, evidence):
     return "uncertain", "mixed", coverage
 
 
+def error_kind(error):
+    reason = str(error)
+    if reason in {"timeout", "auth", "failed", "throttled", "unavailable", "partial", "mismatch"}:
+        return reason
+    return "malformed"
+
+
 def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
     prepare(db)
     counts = Counter()
-    addresses = cache(lambda: mail_addresses(call))
+    addresses = cache(lambda: mail_addresses(call, counts))
     with queue:
         queue.execute("BEGIN")
         progress = {s: (h, end) for s, h, end in queue.execute(
@@ -350,14 +371,11 @@ def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
                 if not healthy(progress, item, now):
                     result = "uncertain", "stale", "partial"
                 elif service == "mail":
-                    result = mail(call, ids, root, count, latest, evidence, addresses)
+                    result = mail(call, queue, ids, root, count, latest, evidence, addresses)
                 else:
                     result = teams(call, team, space, root, ids[0], count, names, evidence)
             except i.Degraded as error:
-                reason = str(error)
-                if reason not in {"timeout", "auth", "failed", "throttled", "unavailable",
-                                  "partial", "mismatch"}:
-                    reason = "malformed"
+                reason = error_kind(error)
                 result = None
             except (KeyError, ValueError, TypeError, AttributeError, OSError,
                     OverflowError, RecursionError):
@@ -403,9 +421,7 @@ def main():
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        names = {i.identifier(n, r"[a-zA-Z ]{2,64}").casefold()
-                 for n in json.loads(i.REGISTRY.read_text())["me"]["displayNames"]}
-        i.require(names)
+        names = i.display_names(json.loads(i.REGISTRY.read_text()))
         with closing(open_queue()) as queue, closing(i.private_db(DB)) as db:
             counts = run(queue, db, int(time.time()), names, recheck_partial=args.recheck_partial)
             report = summary(db, counts)

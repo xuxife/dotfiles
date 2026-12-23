@@ -107,7 +107,10 @@ def amcp(server, tool, args):
         # amcp appends a diagnostic text block, never a second result page.
         require(len(extra) <= 1 and all("correlation" in x["text"].lower()
                                       and "time" in x["text"].lower() for x in extra))
-        return check(json.loads(first["text"]))
+        text = first["text"]
+        if (server, tool) == ("m365-user", "GetMyDetails"):
+            text = text.removeprefix("Current user profile retrieved successfully.\n")
+        return check(json.loads(text))
     except (Degraded, ValueError, KeyError, TypeError) as error:
         error_text = result.stderr + result.stdout
         if result.returncode == 3 or re.search(
@@ -312,6 +315,13 @@ def mentions(call, names, start, end):
                 yield event
 
 
+def display_names(registry):
+    names = {identifier(x, r"[a-zA-Z ]{2,64}").casefold()
+             for x in registry["me"]["displayNames"]}
+    require(names)
+    return names
+
+
 def collect(source, start, end, invoke):
     budget = 250
 
@@ -333,9 +343,7 @@ def collect(source, start, end, invoke):
     if source == "mail":
         return mail(call, start, end)
     registry = json.loads(REGISTRY.read_text())
-    names = {identifier(x, r"[a-zA-Z ]{2,64}").casefold()
-             for x in registry["me"]["displayNames"]}
-    require(names)
+    names = display_names(registry)
     if source == "teams-mentions":
         return mentions(call, names, start, end)
     config = registry["channels"]["aks-dev-infra"]

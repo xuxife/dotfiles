@@ -11,6 +11,8 @@ import time
 import unittest
 import uuid
 
+from test_review import OWN, letter, projection
+
 LIB = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LIB))
 import review as r
@@ -66,9 +68,11 @@ class Decisions(unittest.TestCase):
 
     def refresh(self):
         def read(server, tool, args):
-            if server == "mail":
-                return {"data": {"id": args["id"], "conversationId": "1" * 16,
-                                 "body": "please review"}}
+            if tool == "GetMyDetails":
+                return {"mail": OWN, "proxyAddresses": ["SMTP:" + OWN]}
+            if tool == "SearchMessagesQueryParameters":
+                return projection(letter({"id": "2" * 16, "conversationId": "1" * 16,
+                                          "receivedDateTime": r.i.utc(self.now-10)}, "please review"))
             rows = [{"id": ref, "createdDateTime": r.i.utc(at),
                      "from": {"displayName": "test" if mine else "other"},
                      "body": {"content": "<at>test</at> could you check?" if tag else "ok"}}
