@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from test_intake import CANARY, CONFIG, NOW, envelope, letter, message
+from test_intake import CANARY, CHANNEL, CONFIG, NOW, TEAM, envelope, letter, message
 from test_review import letter as detail, projection
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -90,6 +90,44 @@ class Cycle(unittest.TestCase):
         self.assertEqual(resolved["decisions"]["eligible"], 0)
         for path in self.home.glob("*/store"):
             self.assertNotIn(CANARY.encode(), path.read_bytes())
+
+    def test_conditional_channel_catches_uncovered_reply_without_repeating_the_lookback(self):
+        self.replies = []
+        flag = "--channel-if-needed"
+        self.assertIn("teams-channel", self.run_cli(flag)["scanned"])
+        self.calls.clear()
+        with patch.object(cycle.time, "time", return_value=NOW+3601):
+            stale = self.run_cli(flag)
+        self.assertEqual(stale["stale"], ["teams-channel"])
+        self.assertNotIn("ListChannelMessages", self.calls)
+        self.replies = [message("2", 3602, tagged=True)]
+        self.replies[0]["body"]["content"] += " please confirm"
+        hit = ("teams", TEAM, CHANNEL, "1", "2", NOW+3602, True, False)
+        with patch.object(cycle.intake, "mentions", return_value=[hit]), patch.object(
+                cycle.time, "time", return_value=NOW+3610):
+            tagged = self.run_cli(flag)
+            repeated = self.run_cli(flag)
+        self.assertEqual(tagged["decisions"]["eligible"], 1)
+        self.assertIn("teams-channel", tagged["scanned"])
+        self.assertNotIn("teams-channel", repeated["scanned"])
+        self.assertEqual(self.calls.count("ListChannelMessages"), 1)
+        self.assertFalse(repeated["changes"])
+
+    def test_conditional_channel_retries_a_gap_and_refreshes_after_half_a_day(self):
+        self.replies = []
+        flag = "--channel-if-needed"
+        self.run_cli(flag)
+        for hour in range(1, 13):
+            with patch.object(cycle.time, "time", return_value=NOW+hour*3600):
+                report = self.run_cli(flag)
+            self.assertEqual("teams-channel" in report["scanned"], hour == 12)
+        with cycle.intake.connect(cycle.intake.DB) as inbox:
+            inbox.execute("UPDATE progress SET health='interrupted' WHERE source='teams-channel'")
+        inbox.close()
+        with patch.object(cycle.time, "time", return_value=NOW+13*3600):
+            resumed = self.run_cli(flag)
+        self.assertIn("teams-channel", resumed["scanned"])
+        self.assertEqual(resumed["sources"]["teams-channel"], "ok")
 
     def test_overlap_exits_without_touching_sources(self):
         folder = cycle.intake.DB.parent

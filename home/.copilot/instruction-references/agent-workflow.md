@@ -88,11 +88,23 @@ Run from `~/.dotfiles/home/.local/lib/knowledge/` on the devbox:
 `timeout -k 10s 12m python3 -I -B inbox_cycle.py` reads Outlook and Teams
 mentions serially, drains up to three bounded review batches and reports
 counts. `--include-channel` adds the expensive seven-day channel lookback.
+Alternatively `--channel-if-needed` checks after mentions and only adds
+that pass if a verified channel reply tag reached or crossed the channel
+checkpoint, or the checkpoint is missing, unhealthy or at least 12 hours old.
+It does not make a skipped channel fresh or extend the one-hour review gate.
 Do not overlap with manual intake or review. Exit 75 means busy; on timeout
 or failure check `python3 -I -B intake.py status` and the last `through`
 timestamps. A skipped channel, stale source, incomplete page or overdue
 review is not an all-clear. Neither these commands nor the steps below
 schedule anything or send messages.
+
+`current.dormant` counts observations still included in their statuses, not
+closed work. Two matching non-pending assessments of the same `ingested`
+mail refs or two identical non-pending `tag-only` reviews stop hourly reads.
+New input for that work wakes it; a source outage alone does not.
+Edits without a new event may be missed. For an explicit
+audit, run `python3 -I -B review.py --recheck-dormant` once and drain the
+remaining work with normal bounded runs. Never treat dormant as cleared.
 
 `python3 -I -B decisions.py list` returns opaque work/revision pairs for
 review, **not** requests to send. Only fresh explicit channel replies can

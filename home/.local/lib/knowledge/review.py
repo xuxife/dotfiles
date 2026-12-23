@@ -21,6 +21,11 @@ with exact message, conversation and timestamp checks instead.
 `changes` counts newly recorded revisions and this run's failures. `current`
 includes unchanged and waiting work. Exit 1 on partial or outstanding work,
 including during a retry cooldown; never assume an empty delta means success.
+After two matching non-pending assessments of the same mail refs, or two
+identical tag-only reviews, due=NULL means dormant, not resolved.
+`current.dormant` is a subset of current statuses. New input reactivates
+work. To audit edits without a new event, pass
+--recheck-dormant once, then drain with normal bounded runs.
 """
 import argparse
 from collections import Counter
@@ -327,7 +332,7 @@ def error_kind(error):
     return "malformed"
 
 
-def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
+def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False, recheck_dormant=False):
     prepare(db)
     counts = Counter()
     addresses = cache(lambda: mail_addresses(call, counts))
@@ -341,11 +346,16 @@ def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
     with db:
         absent = {work for work, in db.execute("SELECT work FROM jobs")} - items.keys()
         db.executemany("DELETE FROM jobs WHERE work=?", ((work,) for work in absent))
+        if recheck_dormant:
+            db.execute("UPDATE jobs SET due=0,revision=NULL WHERE due IS NULL")
         for work, item in items.items():
-            version = digest(item, healthy(progress, item, now))
+            # An outage alone must not wake the entire history on recovery.
+            live = digest(item, True)
+            version = live if healthy(progress, item, now) else digest(item, False)
             db.execute("""INSERT INTO jobs(work,service,version,due) VALUES (?,?,?,0)
                 ON CONFLICT(work) DO UPDATE SET version=excluded.version,due=0,revision=NULL
-                WHERE jobs.version!=excluded.version""", (work, item[0], version))
+                WHERE jobs.version!=excluded.version AND (jobs.due IS NOT NULL OR jobs.version!=?)""",
+                       (work, item[0], version, live))
         # Unbind old body-only pending mail, including jobs beyond this run's
         # budget. Keep historical revisions and the intake version intact.
         db.execute("""UPDATE jobs SET due=0,revision=NULL WHERE service='mail' AND EXISTS (
@@ -357,11 +367,12 @@ def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
                 AND c.revision=jobs.revision AND c.coverage='partial')""")
     for service in ("teams", "mail"):
         jobs = db.execute("""WITH ready AS (
-                SELECT ticket,work,version,due FROM jobs WHERE service=? AND due<=?)
-            SELECT work,version FROM ready
+                SELECT ticket,work,version,due,revision FROM jobs WHERE service=? AND due<=?)
+            SELECT work,version,revision,status,evidence,coverage
+            FROM ready LEFT JOIN candidates USING(work,revision)
             ORDER BY ticket=(SELECT min(ticket) FROM ready) DESC,due=0 DESC,ticket
             LIMIT 2""", (service, now)).fetchall()
-        for work, version in jobs:
+        for work, version, previous, *prior_result in jobs:
             if work not in items:
                 continue
             item = items[work]
@@ -387,8 +398,16 @@ def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
                 if not changed.rowcount:
                     continue
                 revision = None
+                due = now + 60
                 if result:
                     revision = digest(work, version, result, sorted(evidence))
+                    due = now + FRESH
+                    # Graph projections can vary across reads. Keep the new
+                    # revision, but don't poll the same mail assessment forever.
+                    if result[0] != "pending" and (
+                            (result[2] == "ingested" and result == tuple(prior_result))
+                            or (result[2] == "tag-only" and revision == previous)):
+                        due = None
                     inserted = db.execute("INSERT OR IGNORE INTO candidates VALUES (?,?,?,?,?,?,?,?,?,?)",
                                           (work, revision, service, team, space, root, ids[0], *result))
                     if inserted.rowcount:
@@ -400,17 +419,19 @@ def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
                     counts["error_" + reason] += 1
                 db.execute("""INSERT INTO jobs(work,service,version,due,revision)
                               VALUES (?,?,?,?,?)""",
-                           (work, service, version, now + (FRESH if result else 60), revision))
+                           (work, service, version, due, revision))
     return counts
 
 
 def summary(db, changes):
     active = Counter()
-    for status, coverage in db.execute(
-            "SELECT status,coverage FROM jobs LEFT JOIN candidates USING(work,revision)"):
+    for status, coverage, due in db.execute(
+            "SELECT status,coverage,due FROM jobs LEFT JOIN candidates USING(work,revision)"):
         active[status or "awaiting_review"] += 1
         if coverage == "partial":
             active["partial"] += 1
+        if due is None:
+            active["dormant"] += 1
     return {"changes": changes, "current": active}
 
 
@@ -418,12 +439,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--recheck-partial", action="store_true",
                         help="include incomplete reviews without waiting for the next refresh")
+    parser.add_argument("--recheck-dormant", action="store_true",
+                        help="requeue all dormant reviews once; drain in normal bounded batches")
     args = parser.parse_args()
     os.umask(0o077)
     try:
         names = i.display_names(json.loads(i.REGISTRY.read_text()))
         with closing(open_queue()) as queue, closing(i.private_db(DB)) as db:
-            counts = run(queue, db, int(time.time()), names, recheck_partial=args.recheck_partial)
+            counts = run(queue, db, int(time.time()), names, recheck_partial=args.recheck_partial,
+                         recheck_dormant=args.recheck_dormant)
             report = summary(db, counts)
         print(json.dumps(report, sort_keys=True))
         current = report["current"]

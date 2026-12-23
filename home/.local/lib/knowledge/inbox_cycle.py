@@ -1,12 +1,14 @@
 """One serial read-only pass; never schedules, sends, reserves or claims.
 
-    timeout -k 10s 12m python3 -I -B inbox_cycle.py [--include-channel]
+    timeout -k 10s 12m python3 -I -B inbox_cycle.py [--include-channel | --channel-if-needed]
 
 Refresh mail and verified Teams mentions, then drain up to three review
 batches and count potential decisions. The optional seven-day channel pass
-is expensive; use it separately from the frequent scans. An unscanned or
-stale channel is not clearance. Exit 75 for overlap, 1 for gaps/backlog in
-this pass. After a timeout check intake.py status before resuming.
+is expensive. --channel-if-needed scans it if missing, unhealthy, at least
+12 hours old, or a verified channel reply tag crossed its checkpoint. This
+does not extend decision freshness. An unscanned or stale channel is not
+clearance. Exit 75 for overlap, 1 for gaps/backlog in this pass. After a
+timeout check intake.py status before resuming.
 """
 import argparse
 from collections import Counter
@@ -26,13 +28,24 @@ import review
 sys.path.pop(0)
 
 
-def collect(include_channel, call):
+def channel_due(inbox, now):
+    row = inbox.execute("SELECT checkpoint,health FROM progress WHERE source='teams-channel'").fetchone()
+    if not row or row[1] != "ok" or row[0] is None or not 0 <= now - row[0] < intake.DAY // 2:
+        return True
+    return inbox.execute("""SELECT 1 FROM events
+        WHERE service='teams' AND team!='' AND ref!=root AND mentioned=1 AND mine=0
+        AND occurred>=? LIMIT 1""", (row[0],)).fetchone() is not None
+
+
+def collect(include_channel, call, *, channel_if_needed=False):
     sources = ["mail", "teams-mentions"]
-    if include_channel:
-        sources.append("teams-channel")
     with closing(intake.connect(intake.DB)) as inbox:
         for source in sources:
             intake.scan(inbox, int(time.time()), call, sources=(source,))
+        now = int(time.time())
+        if include_channel or (channel_if_needed and channel_due(inbox, now)):
+            sources.append("teams-channel")
+            intake.scan(inbox, now, call, sources=("teams-channel",))
         report = intake.status(inbox)
         checkpoints = dict(inbox.execute("SELECT source,checkpoint FROM progress"))
     report["scanned"] = sources
@@ -58,8 +71,11 @@ def collect(include_channel, call):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--include-channel", action="store_true",
-                        help="also scan channel roots and replies")
+    channel = parser.add_mutually_exclusive_group()
+    channel.add_argument("--include-channel", action="store_true",
+                         help="also scan channel roots and replies")
+    channel.add_argument("--channel-if-needed", action="store_true",
+                         help="refresh on an uncovered channel reply tag, a gap, or after 12 hours")
     args = parser.parse_args()
     os.umask(0o077)
     try:
@@ -71,7 +87,7 @@ def main():
             except BlockingIOError:
                 print('{"error":"busy"}')
                 return 75
-            report = collect(args.include_channel, intake.amcp)
+            report = collect(args.include_channel, intake.amcp, channel_if_needed=args.channel_if_needed)
         finally:
             os.close(lock)
     except (OSError, sqlite3.Error, intake.Degraded, ValueError, TypeError, KeyError,

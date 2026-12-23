@@ -397,6 +397,46 @@ class Review(unittest.TestCase):
         self.assertEqual(self.scan(NOW+r.FRESH), {"pending": 1})
         self.assertEqual([int(ref) for ref in self.mail_reads[-2:]], [4, 5])
 
+    def test_stable_assessments_stop_reading_but_new_events_and_explicit_audit_wake_them(self):
+        row = self.add_mail(1, "FYI")
+        self.tag(2, TAG + " update")
+        self.scan()
+        row["lastModifiedDateTime"] = r.i.utc(NOW)
+        self.assertEqual(self.scan(NOW+r.FRESH), {"informational": 1})
+        self.assertEqual(r.summary(self.db, {})["current"],
+                         {"dormant": 2, "uncertain": 1, "informational": 1})
+        self.db.close()
+        self.db = self.connect()
+        self.calls.clear()
+        later = NOW + 2*r.FRESH
+        self.scan(later)
+        with self.queue:
+            self.queue.execute("UPDATE progress SET checkpoint=?", (later,))
+        self.assertFalse(self.scan(later))
+        self.assertFalse(self.calls)
+        self.add_mail(3, "Please confirm")
+        self.assertEqual(self.scan(later), {"uncertain": 1})
+        self.assertEqual(r.summary(self.db, {})["current"], {"uncertain": 2, "dormant": 1})
+        self.tag(2, ASK)
+        self.assertEqual(self.scan(later, recheck_dormant=True), {"pending": 1})
+        self.assertEqual(r.summary(self.db, {})["current"], {"uncertain": 1, "pending": 1})
+
+    def test_pending_partial_and_changed_evidence_do_not_go_dormant(self):
+        self.add_mail(1, "Please confirm", 1)
+        self.add_mail(2, "x" * 65537, 2)
+        self.tag(3, TAG + " first")
+        self.scan()
+        self.tag(3, TAG + " edit")
+        self.scan(NOW+r.FRESH)
+        self.assertEqual(r.summary(self.db, {})["current"],
+                         {"pending": 1, "uncertain": 2, "partial": 1})
+        self.calls.clear()
+        with self.queue:
+            self.queue.execute("UPDATE progress SET checkpoint=?", (NOW+2*r.FRESH,))
+        self.scan(NOW+2*r.FRESH)
+        self.assertEqual(len(self.calls), 4)
+        self.assertEqual(r.summary(self.db, {})["current"]["dormant"], 1)
+
     def test_no_partial_conversation_or_cross_thread_fallback(self):
         for n in range(4):
             self.add_mail(n, "FYI")
