@@ -129,6 +129,24 @@ class IntakeTest(unittest.TestCase):
         i.scan(self.db, NOW + 5, bumped)
         self.assertEqual(self.db.execute(query).fetchone(), (NOW + 1, 0))
 
+    def test_upgrade_backfills_mail_screen_once_without_changing_other_checkpoints(self):
+        i.scan(self.db, NOW, self.fixture)
+        with self.db:
+            self.db.execute("DELETE FROM mail_screen")
+        queries = []
+
+        def read(server, tool, args):
+            if "queryParameters" in args:
+                queries.append(args["queryParameters"])
+            return self.fixture(server, tool, args)
+
+        i.scan(self.db, NOW+5, read, sources=("mail",))
+        i.scan(self.db, NOW+10, read, sources=("mail",))
+        self.assertIn(i.utc(NOW-3600), queries[0])
+        self.assertIn(i.utc(NOW+5-i.OVERLAP), queries[1])
+        self.assertEqual(self.progress("teams-channel")[0], NOW)
+        self.assertEqual(i.status(self.db)["events"], 5)
+
     def test_partial_second_page_never_commits_or_skips_failed_window(self):
         def fail(server, tool, args):
             if server == "mail" and "nextLink" in args:

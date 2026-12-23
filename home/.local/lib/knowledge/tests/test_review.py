@@ -43,7 +43,7 @@ class Review(unittest.TestCase):
         self.page = {}
 
     def connect(self):
-        db = r.i.connect(self.folder / "review")
+        db = r.i.private_db(self.folder / "review")
         self.addCleanup(db.close)
         return db
 
@@ -67,13 +67,13 @@ class Review(unittest.TestCase):
             return self.page
         return self.rows[args.get("id", args.get("messageId"))]
 
-    def scan(self, now=NOW):
+    def scan(self, now=NOW, **kwargs):
         with patch.object(r.i, "DB", (self.folder / "queue").resolve()):
             queue = r.open_queue()
         try:
             with self.assertRaises(sqlite3.OperationalError):
                 queue.execute("DELETE FROM events")
-            return r.run(queue, self.db, now, {SELF}, self.invoke)
+            return r.run(queue, self.db, now, {SELF}, self.invoke, **kwargs)
         finally:
             queue.close()
 
@@ -111,16 +111,54 @@ class Review(unittest.TestCase):
         self.page = {"hasMoreResults": True, "replies": [message(2, ASK)]}
         self.add_mail(1, "FYI")
         saved = self.rows.pop(str(1).zfill(16))
-        self.assertEqual(self.scan()["failed"], 2)
+        self.assertEqual(self.scan(), {"failed": 2, "error_partial": 1, "error_malformed": 1})
         self.assertFalse(self.current())
         self.db.close()
         self.db = self.connect()
         self.page = {"hasMoreResults": False, "replies": []}
         self.rows[str(1).zfill(16)] = saved
-        self.assertEqual(self.scan(NOW+60), {"informational": 1, "failed": 1})
+        self.assertEqual(self.scan(NOW+60), {"informational": 1, "failed": 1, "error_malformed": 1})
         self.assertEqual(self.scan(NOW+61), {})
         self.page["replies"] = [message(2, ASK)]
         self.assertEqual(self.scan(NOW+120), {"pending": 1})
+
+    def test_mail_preview_screen_and_actual_get_message_envelope(self):
+        def read(server, tool, args):
+            messages = []
+            for n, preview in enumerate(("Routine digest", "请确认", "FYI", "Routine digest", "Please check")):
+                ref, root = str(n).zfill(16), str(min(n, 3)).zfill(16)
+                row = {"id": ref, "conversationId": root, "receivedDateTime": r.i.utc(NOW-30+n)}
+                messages.append(dict(row, bodyPreview=preview, importance="normal"))
+                self.rows[ref] = {"message": "Read completed", "data": dict(row, body=preview)}
+            return {"hasMoreResults": False, "rawResponse": json.dumps({"value": messages})}
+
+        r.i.scan(self.queue, NOW, read, sources=("mail",))
+        self.assertEqual(self.scan(), {"pending": 1, "uncertain": 1})
+        self.assertEqual(self.current(), {str(1).zfill(16): "pending", str(4).zfill(16): "uncertain"})
+        self.assertEqual(len(self.calls), 3)
+        for db in (self.queue, self.db):
+            self.assertNotIn("请确认", "".join(db.iterdump()))
+        self.assertEqual(self.scan(), {})
+
+    def test_incomplete_mail_never_becomes_a_pending_decision(self):
+        self.add_mail(1, "Please review " + "x" * 65536)
+        self.add_mail(2, "Please approve", 2)
+        del self.rows[str(2).zfill(16)]["message"]["conversationId"]
+        self.assertEqual(self.scan(), {"failed": 1, "error_malformed": 1, "uncertain": 1, "partial": 1})
+        self.assertEqual(self.current(), {str(1).zfill(16): "uncertain"})
+        unchanged = r.summary(self.db, self.scan())
+        self.assertEqual(unchanged["current"], {"uncertain": 1, "partial": 1, "awaiting_review": 1})
+        self.assertFalse(unchanged["changes"])
+        self.add_mail(1, "Please review " + "x" * 65000)
+        self.assertEqual(self.scan(recheck_partial=True), {"pending": 1})
+        self.assertEqual(self.scan(), {})
+
+    def test_quoted_or_unverified_mail_does_not_trigger_a_request(self):
+        self.add_mail(1, {"content": "<p>FYI</p><div>From: sender</div>Please confirm"})
+        self.add_mail(2, "Please confirm", 2)
+        self.rows[str(2).zfill(16)] = {"message": "Private status text"}
+        self.assertEqual(self.scan(), {"uncertain": 1, "failed": 1, "error_malformed": 1})
+        self.assertNotIn("Private status text", "".join(self.db.iterdump()))
 
     def test_stale_and_backlog_recover_without_replaying(self):
         self.tag(1)
@@ -166,12 +204,24 @@ class Review(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(DISTINCT work),count(DISTINCT revision) "
                                          "FROM candidates").fetchone(), (1, 2))
 
+    def test_new_mail_and_oldest_refresh_both_advance(self):
+        for n in range(1, 5):
+            self.add_mail(n, "FYI", n)
+        self.scan()
+        self.scan()
+        self.calls.clear()
+        with self.queue:
+            self.queue.execute("UPDATE progress SET checkpoint=?", (NOW+r.FRESH,))
+        self.add_mail(5, "Please review", 5)
+        self.assertEqual(self.scan(NOW+r.FRESH), {"pending": 1})
+        self.assertEqual([int(args["id"]) for _, _, args in self.calls], [4, 5])
+
     def test_no_partial_conversation_or_cross_thread_fallback(self):
         for n in range(4):
             self.add_mail(n, "FYI")
         self.add_mail(6, "FYI", 6)
         self.rows[str(6).zfill(16)]["message"]["conversationId"] = "0" * 16
-        self.assertEqual(self.scan(), {"failed": 1, "uncertain": 1, "partial": 1})
+        self.assertEqual(self.scan(), {"failed": 1, "error_mismatch": 1, "uncertain": 1, "partial": 1})
         self.assertEqual(len(self.calls), 1)
 
 
