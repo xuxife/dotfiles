@@ -64,3 +64,7 @@
 {"query": "how do I find a kusto table now that aks-skills is disabled", "expect": ["runbook:kusto-devinfra"]}
 {"query": "用 datapedia 找 kusto 数据集", "expect": ["runbook:kusto-devinfra"]}
 {"query": "这个 CVE fix 之前是怎么做的", "expect": ["skill:recall"]}
+{"query":"NetIso","expect":["runbook:1es-pipeline-governance"],"k":1}
+{"query":"flaky","expect":["runbook:e2e-investigation"],"k":1}
+{"query":"查 IcM","expect":["runbook:icm-investigation"],"k":1}
+{"query":"用 canvas 汇报","expect":["runbook:agent-workflow"],"k":1}

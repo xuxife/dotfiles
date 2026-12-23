@@ -1,7 +1,8 @@
 {
- "_doc": "Keyword/alias map for router.py. Daily knowledge loop may add aliases mechanically; see ~/hub/AGENTS.md.",
+ "_doc": "Keyword/alias map for router.py. state_terms are literal alternatives only for follow-up subjects; safety notes take priority over the optional brief. Daily knowledge loop may add aliases mechanically; see ~/hub/AGENTS.md.",
  "aliases": {
   "release": {
+   "safety": true,
    "terms": [
     "ev2",
     "rollout",
@@ -56,6 +57,7 @@
    "same_as": "freeze"
   },
   "incident": {
+   "safety": true,
    "terms": [
     "icm",
     "cri",
@@ -167,6 +169,7 @@
    "same_as": "kusto"
   },
   "teams": {
+   "safety": true,
    "terms": [
     "channel",
     "chat",
@@ -188,6 +191,9 @@
    "pin": [
     "runbook:azvpn-devbox"
    ]
+  },
+  "登录": {
+   "state_terms": ["sign-in", "sign in", "login", "authentication"]
   },
   "az login": {
    "terms": [
@@ -304,6 +310,7 @@
    "same_as": "monitor"
   },
   "worktree": {
+   "safety": true,
    "terms": [
     "repo",
     "clone",
@@ -351,6 +358,7 @@
    "same_as": "what did we decide"
   },
   "standalone": {
+   "safety": true,
    "terms": [
     "deploy-controller",
     "e2eBuildVersion"
@@ -390,6 +398,7 @@
    "same_as": "pull request"
   },
   "winterchimes": {
+   "safety": true,
    "terms": [
     "cve",
     "red flag",
@@ -436,6 +445,7 @@
    "same_as": "report format"
   },
   "notify": {
+   "safety": true,
    "terms": [
     "bark",
     "agent-notify",
@@ -461,6 +471,7 @@
    "same_as": "notify"
   },
   "browser": {
+   "safety": true,
    "terms": [
     "integrated browser",
     "sign in",
@@ -506,7 +517,7 @@
    "pin": [
     "runbook:e2e-investigation"
    ],
-   "note": "Flaky E2E: e2e-investigation § Flaky tests (flake rate = runs failed-then-passed-on-retry / all runs; triage steps; Xiangyu's e2e-flake-steward dry-run)."
+   "note": "Flaky E2E: compare failed-then-passed runs to all runs by scenario, branch and pipeline; use e2e-flake-steward in dry-run mode."
   },
   "e2e flake steward": {
    "terms": [
@@ -567,6 +578,7 @@
    "same_as": "tsg"
   },
   "security incident": {
+   "safety": true,
    "terms": [
     "s360",
     "cve",
@@ -641,6 +653,7 @@
    "same_as": "netiso"
   },
   "permit": {
+   "safety": true,
    "terms": [
     "checkpoint.authorization",
     "needs permission",
@@ -653,6 +666,7 @@
    "note": "Build stuck at approval/permit/authorization = human action: Bark agent-notify -kind input now; never self-approve."
   },
   "approval": {
+   "safety": true,
    "terms": [
     "approvalservice",
     "checkpoint.approval",

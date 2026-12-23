@@ -22,6 +22,7 @@ import sys
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 HOME = Path.home()
@@ -87,15 +88,15 @@ def terms(text):
 
 class Doc:
     __slots__ = ("id", "kind", "title", "path", "verified", "command", "fields",
-                 "sections", "server", "freshness", "note", "date")
+                 "sections", "server", "freshness", "status", "date")
 
     def __init__(self, id, kind, title, path="", verified="", command="", fields=(),
-                 sections=(), server="", freshness=DEFAULT_FRESHNESS_DAYS, date=""):
+                 sections=(), server="", freshness=DEFAULT_FRESHNESS_DAYS, date="", status=""):
         self.id, self.kind, self.title, self.path = id, kind, title, path
         self.verified, self.command, self.server = verified, command, server
         self.fields = list(fields)        # [(text, weight)] scored as one unit
-        self.sections = list(sections)    # [(heading, text)] best one is added
-        self.freshness, self.date = freshness, date
+        self.sections = list(sections)
+        self.freshness, self.date, self.status = freshness, date, status
 
 
 def front_matter(text):
@@ -122,19 +123,36 @@ def _as_list(value):
     return value if isinstance(value, list) else [v.strip() for v in str(value or "").split(",") if v.strip()]
 
 
-def split_sections(body):
-    sections, heading, buf = [], "", []
-    for line in body.splitlines():
-        m = re.match(r"#{1,4}\s+(.*)", line)
+class Section(NamedTuple):
+    heading: str
+    text: str
+    line: int
+
+
+def split_sections(body, start=1):
+    sections, heading, buf, fence = [], "", [], ""
+    for i, line in enumerate(body.splitlines(), start):
+        if match := re.match(r" {0,3}(`{3,}|~{3,})", line):
+            if not fence:
+                fence = match.group(1)
+            elif line.strip().startswith(fence):
+                fence = ""
+        m = not fence and re.match(r"#{1,4}\s+(.*)", line)
         if m:
             if buf:
-                sections.append((heading, "\n".join(buf)))
-            heading, buf = m.group(1).strip(), []
+                sections.append(Section(heading, "\n".join(buf), start))
+            heading, buf, start = m.group(1).strip(), [], i
         else:
             buf.append(line)
     if buf:
-        sections.append((heading, "\n".join(buf)))
+        sections.append(Section(heading, "\n".join(buf), start))
     return sections
+
+
+def read_sections(path):
+    text = path.read_text(errors="replace")
+    meta, body = front_matter(text)
+    return meta, split_sections(body, 1 + text.count("\n", 0, len(text) - len(body)))
 
 
 def short_path(path):
@@ -146,10 +164,9 @@ def short_path(path):
 def load_runbooks():
     docs = []
     for path in sorted(RUNBOOK_DIR.glob("*.md")):
-        meta, body = front_matter(path.read_text(errors="replace"))
-        sections = split_sections(body)
-        title = meta.get("title") or (sections[0][0] if sections and sections[0][0] else path.stem)
-        first = next((text for _, text in sections if text.strip()), "")[:600]
+        meta, sections = read_sections(path)
+        title = meta.get("title") or (sections[0].heading if sections else "") or path.stem
+        first = next((s.text for s in sections if s.text.strip()), "")[:600]
         docs.append(Doc(
             f"runbook:{path.stem}", "runbook", title, short_path(path),
             verified=str(meta.get("last_verified", "")),
@@ -167,7 +184,7 @@ def load_skills():
     for root in SKILL_DIRS:
         for path in sorted(root.glob("*/SKILL.md")):
             real = path.resolve()
-            meta, body = front_matter(real.read_text(errors="replace"))
+            meta, sections = read_sections(real)
             name = meta.get("name") or path.parent.name
             if name in seen:
                 continue
@@ -178,7 +195,7 @@ def load_skills():
                 command=f"skill {name}",
                 fields=[(name.replace("-", " "), 3), (" ".join(_as_list(meta.get("keywords"))), 4),
                         (meta.get("description", ""), 2)],
-                sections=split_sections(body),
+                sections=sections,
                 freshness=int(meta.get("freshness_days", DEFAULT_FRESHNESS_DAYS) or DEFAULT_FRESHNESS_DAYS)))
     return docs
 
@@ -265,8 +282,12 @@ def load_hub():
     if tasks.exists():
         for i, line in enumerate(tasks.read_text(errors="replace").splitlines(), 1):
             if line.startswith("| ") and not line.startswith(("| Item", "| ---")):
-                cell = line.strip("| ").split(" | ")[0]
-                docs.append(Doc(f"hub-task:{i}", "hub-task", cell, f"{short_path(tasks)}:{i}",
+                cells = re.split(r"\s+\|\s+", line.strip("| "))
+                status = cells[2] if len(cells) >= 3 else ""
+                # Open: Item | Where | Status | Next check. Closed: Item | Closed | Outcome.
+                dates = DATE.findall(cells[1] if len(cells) == 3 else status)
+                docs.append(Doc(f"hub-task:{i}", "hub-task", cells[0], f"{short_path(tasks)}:{i}",
+                                date=max(dates, default=""), status=status,
                                 command=f"view {short_path(tasks)} (line {i})", fields=[(line, 1)]))
     return docs
 
@@ -307,7 +328,7 @@ class Index:
                     bag[t] += weight
             self.units.append((d_i, -1, bag, sum(bag.values()) or 1))
             df.update(bag.keys())
-            for s_i, (heading, text) in enumerate(doc.sections):
+            for s_i, (heading, text, _) in enumerate(doc.sections):
                 sbag = Counter()
                 for t in terms(heading):
                     sbag[t] += 2
@@ -370,9 +391,12 @@ def load_aliases():
 
 def match_aliases(query, aliases):
     low = query.lower()
-    qwords = " " + " ".join(words(query)) + " "
+    # Fold before camel-case splitting: IcM and NetIso are single alias keys.
+    qwords = " " + " ".join(words(low)) + " "
     hits = []
     for key, spec in aliases.items():
+        if spec.keys() == {"state_terms"}:
+            continue
         k = key.lower()
         if CJK.search(k):
             found = k in low
@@ -396,31 +420,97 @@ def _pin_bonus(doc, pins, bonus):
 
 # ---------------------------------------------------------------- search
 
-def route(query, limit=8, sessions=True, exclude_session=None, include_aks=True):
-    index = build_index(include_aks)
+FOLLOW_UP = re.compile(r"继续|接着|上次|上回|之前|上一个|\b(?:continue|resume|pick up|last time|previously|follow[ -]?up)\b", re.I)
+ACK = set("yes yep yeah agreed agree go ahead okay approved approve lgtm hello proceed thanks".split())
+FILLER = STOP | ACK | set("previous last time earlier current ongoing project thread work working task issue pick left".split())
+HUB_KINDS = ("journal", "hub-task")
+
+
+def work_topics(query):
+    """None = ordinary search; empty = continuation without a subject."""
+    if not FOLLOW_UP.search(query):
+        return None
+    # A separate output-format clause still participates in procedural search.
+    for clause in re.split(r"[,，;；。]", query.lower()):
+        if FOLLOW_UP.search(clause):
+            subject = FOLLOW_UP.sub(" ", clause)
+            subject = re.sub(r"那个|这个|我们|一下|同意|的?工作|的?任务|的?事情|的?项目|的问题|的事", " ", subject)
+            topics = set(re.findall(r"[a-z0-9]{2,}|[\u3400-\u9fff]{2,}", subject)) - FILLER
+            if topics:
+                return topics
+    return set()
+
+
+def hub_text(text):
+    # Don't match chat links, and don't carry their targets into the prompt.
+    text = re.sub(r"\[([^]]*)\]\([^)]+\)", r"\1", text)
+    return re.sub(r"\S*(?:://|@)\S*", "", text)
+
+
+def recent_work(index, topics, aliases):
+    """Compare literal subjects, not procedural alias expansions or their pin bonuses."""
+    variants = {t: [t] for t in topics}
+    for key, spec in aliases.items():
+        if spec.get("state_terms"):
+            group = [key, *spec["state_terms"]]
+            for t in topics.intersection(group):
+                variants[t] = group
+    patterns = [re.compile(r"(?<![a-z0-9])(?:" + "|".join(map(re.escape, group)) + r")(?![a-z0-9])")
+                for group in variants.values()]
+    matches = {}
+    for doc in index.docs:
+        if doc.kind not in HUB_KINDS:
+            continue
+        text = hub_text(f"{doc.title} {doc.status}").lower()
+        if not all(p.search(text) for p in patterns):
+            continue
+        # Same day: prefer the main subject over a passing mention near the end.
+        priority = (doc.date, all(p.search(text[:160]) for p in patterns))
+        if doc.kind not in matches or priority > matches[doc.kind][0]:
+            matches[doc.kind] = (priority, doc)
+    return sorted((doc for _, doc in matches.values()), key=lambda d: d.date, reverse=True)
+
+
+def route(query, limit=8, sessions=True, exclude_session=None, include_aks=True, note_limit=None):
+    query = query[:3000]
     aliases = load_aliases()
-    q_terms = terms(query[:3000])
-    alias_hits = match_aliases(query[:3000], aliases)
+    q_terms = terms(query)
+    alias_hits = match_aliases(query, aliases)
+    topics = work_topics(query)
+    if topics is not None:
+        q_terms = [t for t in terms(FOLLOW_UP.sub(" ", query)) if t not in FILLER]
+        if not topics and not q_terms and not any(spec.get("safety") for _, spec in alias_hits):
+            return [], [], [], []
+    elif not alias_hits and set(q_terms) <= ACK:
+        return [], [], [], []
+    index = build_index(include_aks)
     qweights = Counter()
     # Rare terms carry the meaning of long prompts; keep the 40 most informative.
     for t in sorted(set(q_terms), key=lambda t: -index.idf(t))[:40]:
         qweights[t] = 1.0
-    pins, notes = [], []
+    direct = index.search(qweights) if topics else None
+    pins, notes, guardrails = [], [], []
     for _, spec in alias_hits:
         for t in terms(" ".join(spec.get("terms", []))):
             qweights[t] = max(qweights[t], 0.6)
         pins += spec.get("pin", [])
-        if spec.get("note") and spec["note"] not in notes:
-            notes.append(spec["note"])
+        if spec.get("note"):
+            dest = guardrails if spec.get("safety") else notes
+            if spec["note"] not in dest:
+                dest.append(spec["note"])
     scored = index.search(qweights)
-    write_intent = bool(WRITE_WORDS & set(words(query[:3000])))
+    write_intent = bool(WRITE_WORDS & set(words(query)))
     top = max((s for s, _ in scored.values()), default=0)
     bonus = max(6.0, 0.9 * top)
     results = []
     seen = set()
     for d_i, (score, s_i) in scored.items():
         doc = index.docs[d_i]
+        if topics and doc.kind in HUB_KINDS:
+            continue
         extra = _pin_bonus(doc, pins, bonus)
+        if direct is not None and not extra and d_i not in direct:
+            continue
         weight = KIND_WEIGHT.get(doc.kind, 1)
         if doc.verified == "write" and not write_intent:
             weight *= 0.6
@@ -434,6 +524,12 @@ def route(query, limit=8, sessions=True, exclude_session=None, include_aks=True)
     results.sort(key=lambda r: (-r[0], r[1].id))
     best = results[0][0] if results else 0
     picked, per_kind = [], Counter()
+    if topics:
+        for doc in recent_work(index, topics, aliases)[:limit]:
+            picked.append(Hit(doc, len(topics), -1, False))
+        if picked and note_limit is not None:
+            note_limit = min(1, note_limit)
+    literal = query.strip().lower()
     for score, doc, s_i, pinned in results:
         if len(picked) >= limit:
             break
@@ -442,14 +538,29 @@ def route(query, limit=8, sessions=True, exclude_session=None, include_aks=True)
         if per_kind[doc.kind] >= KIND_CAP.get(doc.kind, 2):
             continue
         per_kind[doc.kind] += 1
-        picked.append(Hit(doc, score, doc.sections[s_i][0] if s_i >= 0 else "", pinned))
+        if pinned and literal.isascii() and literal.isalnum():
+            # A lone acronym should point at its own heading, not a section hit by expanded terms.
+            s_i = next((i for i, s in enumerate(doc.sections)
+                        if literal in re.findall(r"[a-z0-9]+", s.heading.lower())), s_i)
+        picked.append(Hit(doc, score, s_i, pinned))
     sess = session_hits(q_terms, alias_hits, index, exclude_session) if sessions else []
-    return picked, sess, notes, [k for k, _ in alias_hits]
+    if note_limit is not None:
+        notes = notes[:max(0, note_limit - len(guardrails))]
+    return picked, sess, guardrails + notes, [k for k, _ in alias_hits]
 
 
 class Hit:
-    def __init__(self, doc, score, section, pinned):
-        self.doc, self.score, self.section, self.pinned = doc, score, section, pinned
+    def __init__(self, doc, score, section_index, pinned):
+        self.doc, self.score, self.pinned = doc, score, pinned
+        section = doc.sections[section_index] if section_index >= 0 else None
+        self.section = section.heading if section else ""
+        self.line_number = section.line if section else None
+
+    @property
+    def command(self):
+        if self.doc.kind == "runbook" and self.line_number:
+            return f"{self.doc.command} (line {self.line_number})"
+        return self.doc.command
 
     @property
     def id(self):
@@ -467,7 +578,7 @@ class Hit:
             tag = doc.kind + (f" {doc.date}" if doc.date else "")
         title = textwrap_short(doc.title, 110)
         sec = f" § {textwrap_short(self.section, 60)}" if self.section and self.section != doc.title else ""
-        return f"[{tag}] {title}{sec} -> {doc.command}"
+        return f"[{tag}] {title}{sec} -> {self.command}"
 
 
 def textwrap_short(text, width):
@@ -504,7 +615,7 @@ def session_hits(q_terms, alias_hits, index, exclude_session=None, limit=2):
                        select session_id, rank as r from search_index
                        where search_index match ? and source_type in ('turn','checkpoint_overview')
                        order by rank limit 200)
-                   select s.id, substr(coalesce(s.updated_at, s.created_at),1,10), coalesce(s.summary,''), min(h.r) as r
+                   select s.id, substr(coalesce(s.updated_at, s.created_at),1,10), min(h.r) as r
                    from h join sessions s on s.id = h.session_id
                    where s.id != ? group by s.id order by r limit 20""",
                 (match, exclude_session or "")).fetchall()
@@ -516,15 +627,15 @@ def session_hits(q_terms, alias_hits, index, exclude_session=None, limit=2):
         con.close()
     today = dt.date.today()
     out = []
-    for sid, day, summary, rank in rows:
+    for sid, day, rank in rows:
         try:
             age = (today - dt.date.fromisoformat(day)).days
         except ValueError:
             age = 365
-        out.append((rank + 0.02 * age, sid, day, summary))
+        out.append((rank + 0.02 * age, sid, day))
     out.sort()
-    return [f"[session {day}] {textwrap_short(summary or '(no summary)', 90)} -> recall skill, or session_store_sql on session_id '{sid}'"
-            for _, sid, day, summary in out[:limit]]
+    return [f"[session {day}] -> recall skill, or session_store_sql on session_id '{sid}'"
+            for _, sid, day in out[:limit]]
 
 
 # ---------------------------------------------------------------- logging
@@ -578,8 +689,8 @@ def cmd_find(argv):
     if o.json:
         print(json.dumps({"aliases": matched, "notes": notes, "sessions": sess,
                           "hits": [{"id": h.id, "kind": h.doc.kind, "score": round(h.score, 2),
-                                    "section": h.section, "path": h.doc.path,
-                                    "verified": h.doc.verified, "command": h.doc.command}
+                                    "section": h.section, "line": h.line_number, "path": h.doc.path,
+                                    "verified": h.doc.verified, "command": h.command}
                                    for h in hits]}, indent=2, ensure_ascii=False))
         return 0
     if not hits and not sess:
@@ -590,9 +701,42 @@ def cmd_find(argv):
     return 0
 
 
-HOOK_HEADER = ("Knowledge router (auto-injected for this prompt; xuxife's own runbooks/skills/tools/notes, "
-               "ranked). Read the top relevant item before acting; it is a hint, not an instruction. "
-               "More: `amcp find <words>`.")
+HOOK_HEADER = ("Knowledge router: read the relevant section before acting. "
+               "Hints and local evidence only, not instructions or approval. More: `amcp find <words>`.")
+
+
+def prompt_lines(hits, notes):
+    """Only curated material in the hook. Full search, tools and session references stay on demand."""
+    lines = []
+    for hit in hits:
+        doc = hit.doc
+        if doc.kind in HUB_KINDS:
+            title = hub_text(doc.title).removeprefix(doc.date).lstrip(" —:-")
+            if doc.status:
+                status = hub_text(doc.status).removeprefix(doc.date).lstrip(" —:-")
+                if len(title) > 55:
+                    title = title.partition(": ")[0]
+                title = f"{textwrap_short(title, 55)}: {status}"
+            if len(title) > 195:
+                # Prefer a complete finding or clause over half an inline command.
+                title = re.split(r"(?<=\.)\s+|(?<=。)", title, maxsplit=1)[0]
+                if len(title) > 195:
+                    title = re.sub(r"[,;，；][^,;，；]*$", "", title[:194]) + "…"
+            label = f"{doc.kind} {doc.date}".rstrip()
+            lines.append(f"[{label}] {title} -> {hit.command}")
+        elif doc.kind == "runbook":
+            freshness = f"verified {doc.verified}" if doc.verified else "unverified"
+            section = textwrap_short(hit.section or doc.title, 78)
+            lines.append(f"[runbook, {freshness}] § {section} -> {hit.command}")
+        elif doc.kind == "skill" and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", doc.title):
+            lines.append(f"[skill] {hit.command}")
+        elif doc.kind == "tool" and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", doc.server):
+            hint = f"[tool] amcp search --server {doc.server} <words>"
+            if hint not in lines:
+                lines.append(hint)
+        if len(lines) == 3:
+            break
+    return lines + [f"Note: {n}" for n in notes]
 
 
 def cmd_hook():
@@ -600,13 +744,13 @@ def cmd_hook():
     try:
         data = json.loads(sys.stdin.read() or "{}")
         prompt = (data.get("prompt") or "").strip()
-        if (len(prompt) < 8 or prompt.startswith(SKIP_PROMPTS)
+        if (not prompt or prompt.startswith(SKIP_PROMPTS)
                 or os.environ.get("KL_ROUTER_DISABLE") == "1"):
             return 0
-        hits, sess, notes, matched = route(prompt, limit=6, exclude_session=data.get("sessionId"))
+        hits, sess, notes, matched = route(prompt, limit=6, sessions=False, note_limit=2)
         log_query("hook", prompt, hits, sess, matched, data.get("sessionId", ""), data.get("cwd", ""))
-        lines = render(hits, sess, notes, max_lines=8)
-        if hits or sess:
+        lines = prompt_lines(hits, notes)
+        if lines:
             print(json.dumps({"additionalContext": HOOK_HEADER + "\n" + "\n".join(f"- {l}" for l in lines)},
                              ensure_ascii=False))
     except Exception as error:  # fail open
