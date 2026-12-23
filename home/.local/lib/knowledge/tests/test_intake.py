@@ -1,0 +1,232 @@
+"""Offline intake replay; no amcp, registry, real state or clock required."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+import uuid
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import intake as i
+sys.path.pop(0)
+
+
+NOW = 1800000000
+TEAM = "12345678-1234-1234-1234-123456789abc"
+CHANNEL = "19:abcdef@thread.skype"
+CHAT = "19:abcdef@thread.v2"
+GRAPH = "https://graph.microsoft.com/v1.0/"
+CONFIG = {"channels": {"aks-dev-infra": {"teamId": TEAM, "channelId": CHANNEL}},
+          "me": {"displayNames": ["Reader"]}}
+CANARY = "Synthetic untrusted text"
+
+
+def message(ref, seconds, tagged=False, mine=False):
+    tag = "<at id='0'>Reader</at>" if tagged else "Reader"
+    return {"id": ref, "createdDateTime": i.utc(NOW + seconds),
+            "from": {"displayName": "Reader" if mine else "Another"},
+            "body": {"content": tag + CANARY}}
+
+
+def envelope(key, rows, path=None):
+    link = GRAPH + path + "?$skip=1" if path else None
+    page = {"hasMoreResults": bool(link), "nextLink": link}
+    if key == "value":
+        raw = {key: rows}
+        if link:
+            raw["@odata.nextLink"] = link
+        page["rawResponse"] = json.dumps(raw)
+    else:
+        page[key] = rows
+    return page
+
+
+def letter(ref, seconds=-10):
+    return {"id": ref * 32, "conversationId": "C" * 32,
+            "receivedDateTime": i.utc(NOW + seconds), "subject": CANARY}
+
+
+def search_page(row, more):
+    hits = {"hits": [{"resource": row, "summary": CANARY}],
+            "moreResultsAvailable": more, "total": 2}
+    return {"rawResponse": json.dumps({"value": [{"hitsContainers": [hits]}]})}
+
+
+class Fixture:
+    answered = False
+    late = False
+
+    def __call__(self, server, tool, args):
+        again = "nextLink" in args
+        if tool == "SearchMessagesQueryParameters":
+            if not again:
+                return envelope("value", [letter("A")], "me/messages")
+            return envelope("value", [letter("B", -100) if self.late else letter("A")])
+        if tool == "ListChannelMessages":
+            if again:
+                return envelope("messages", [message("1", -4 * i.DAY, True)])
+            return envelope("messages", [message("6", -5000)],
+                            f"teams/{TEAM}/channels/{CHANNEL}/messages")
+        if tool == "ListChannelMessageReplies":
+            if args["messageId"] == "6":
+                return envelope("replies", [])
+            if not again:
+                return envelope("replies", [message("2", -200, True)],
+                                f"teams/{TEAM}/channels/{CHANNEL}/messages/1/replies")
+            return envelope("replies", [message("3", -20, mine=self.answered)])
+        if tool == "SearchTeamMessagesQueryParameters":
+            if args["from"] == 0:
+                return search_page(dict(message("2", -200), chatId=CHANNEL,
+                                        channelIdentity=CONFIG["channels"]["aks-dev-infra"]), True)
+            return search_page(dict(message("5", -30), chatId=CHAT), False)
+        if tool == "GetChatMessage":
+            return message("5", -30, tagged=True)
+        raise AssertionError(tool)
+
+
+class IntakeTest(unittest.TestCase):
+    def setUp(self):
+        self.db = i.connect()
+        self.addCleanup(self.db.close)
+        self.fixture = Fixture()
+        registry = patch.object(i, "REGISTRY")
+        registry.start().read_text.return_value = json.dumps(CONFIG)
+        self.addCleanup(registry.stop)
+
+    def progress(self, source):
+        return self.db.execute("SELECT checkpoint, health FROM progress WHERE source=?",
+                               (source,)).fetchone()
+
+    def test_late_duplicate_and_shared_channel_search_hit(self):
+        i.scan(self.db, NOW, self.fixture)
+        self.assertEqual(i.status(self.db), {"events": 5, "threads": 3,
+                                            "sources": dict.fromkeys(i.SOURCES, "ok")})
+        self.fixture.late = True
+        i.scan(self.db, NOW + 1, self.fixture)
+        self.assertEqual(i.status(self.db)["events"], 6)
+        self.assertEqual(self.db.execute(
+            "SELECT events, latest FROM queue WHERE service='mail'").fetchone(), (2, NOW - 10))
+        self.assertEqual(self.db.execute(
+            "SELECT team, space, root, events, self_replied FROM queue WHERE root='1'").fetchone(),
+            (TEAM, CHANNEL, "1", 3, 0))
+        self.assertNotIn(CANARY, "".join(self.db.iterdump()))
+
+    def test_reply_to_old_root_not_name_match_or_stale_answer(self):
+        self.fixture.answered = True
+        i.scan(self.db, NOW, self.fixture)
+        query = "SELECT last_tag, self_replied FROM queue WHERE root='1'"
+        self.assertEqual(self.db.execute(query).fetchone(), (NOW - 200, 1))
+
+        def bumped(server, tool, args):
+            page = self.fixture(server, tool, args)
+            if tool == "ListChannelMessageReplies" and "nextLink" in args:
+                page["replies"].append(message("7", 1, True))
+            return page
+
+        i.scan(self.db, NOW + 5, bumped)
+        self.assertEqual(self.db.execute(query).fetchone(), (NOW + 1, 0))
+
+    def test_partial_second_page_never_commits_or_skips_failed_window(self):
+        def fail(server, tool, args):
+            if server == "mail" and "nextLink" in args:
+                raise i.Degraded("auth")
+            return self.fixture(server, tool, args)
+
+        i.scan(self.db, NOW, fail)
+        self.assertEqual(self.progress("mail"), (None, "auth"))
+        self.assertEqual(self.progress("teams-channel"), (NOW, "ok"))
+        self.assertFalse(self.db.execute("SELECT 1 FROM events WHERE service='mail'").fetchone())
+        i.scan(self.db, NOW + i.DAY, self.fixture)
+        self.assertEqual(self.progress("mail"), (NOW + 3600, "backlog"))
+
+    def test_fail_closed_on_missing_replies_bad_ids_and_paging(self):
+        i.scan(self.db, NOW, self.fixture)
+        for bad in ({"skipped": 1}, {"isPartial": True}, {"status": "failed"},
+                    {"hasMoreResults": True}, {"replies": [{}]},
+                    {"replies": [message(CANARY, -5)]},
+                    {"nextLink": "https://invalid.invalid", "hasMoreResults": True}):
+            with self.subTest(fields=list(bad)):
+                def broken(server, tool, args):
+                    page = self.fixture(server, tool, args)
+                    if tool == "ListChannelMessageReplies" and "nextLink" in args:
+                        page.update(bad)
+                    return page
+
+                i.scan(self.db, NOW + 50, broken)
+                self.assertEqual(self.progress("teams-channel")[0], NOW)
+                self.assertNotEqual(self.progress("teams-channel")[1], "ok")
+                self.assertEqual(self.progress("mail")[0], NOW + 50)
+
+    def test_auth_text_is_not_propagated(self):
+        failure = subprocess.CompletedProcess([], 1, b"", b"403 consent " + CANARY.encode())
+        with patch.object(i.subprocess, "run", return_value=failure):
+            i.scan(self.db, NOW)
+        self.assertEqual(i.status(self.db)["sources"], dict.fromkeys(i.SOURCES, "auth"))
+        self.assertNotIn(CANARY, "".join(self.db.iterdump()))
+
+    def test_search_zero_hits_is_distinct_from_truncation(self):
+        container = {"moreResultsAvailable": False, "total": 0}
+
+        def empty(server, tool, args):
+            if tool == "SearchTeamMessagesQueryParameters":
+                return {"rawResponse": json.dumps({"value": [{"hitsContainers": [container]}]})}
+            return self.fixture(server, tool, args)
+
+        i.scan(self.db, NOW, empty)
+        self.assertEqual(self.progress("teams-mentions"), (NOW, "ok"))
+        container["total"] = 1
+        i.scan(self.db, NOW + 5, empty)
+        self.assertEqual(self.progress("teams-mentions"), (NOW, "malformed"))
+        self.assertEqual(self.progress("teams-channel"), (NOW + 5, "ok"))
+
+    def test_search_never_promotes_a_plain_name_or_summary(self):
+        def plain(server, tool, args):
+            if tool == "GetChatMessage":
+                return message("5", -30)
+            return self.fixture(server, tool, args)
+
+        i.scan(self.db, NOW, plain)
+        self.assertEqual(self.progress("teams-mentions"), (NOW, "ok"))
+        self.assertFalse(self.db.execute("SELECT 1 FROM queue WHERE space=?", (CHAT,)).fetchone())
+
+    def test_sql_abort_between_events_and_checkpoint_rolls_back(self):
+        self.db.executescript("""
+            CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint ON progress
+            WHEN NEW.source='mail' BEGIN SELECT raise(ABORT, 'abort'); END;
+        """)
+        i.scan(self.db, NOW, self.fixture)
+        self.assertIsNone(self.progress("mail")[0])
+        self.assertFalse(self.db.execute("SELECT 1 FROM events WHERE service='mail'").fetchone())
+        self.assertEqual(self.progress("teams-channel"), (NOW, "ok"))
+        self.db.execute("DROP TRIGGER fail_checkpoint")
+        i.scan(self.db, NOW + 10, self.fixture)
+        self.assertEqual(i.status(self.db)["events"], 5)
+
+    def test_interrupted_scan_reopens_private_state_and_retries(self):
+        folder = Path(__file__).parent / ("intake-" + uuid.uuid4().hex)
+        self.addCleanup(shutil.rmtree, folder)
+        path = folder / "store"
+        db = i.connect(path)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+
+        def interrupted(server, tool, args):
+            if tool == "ListChannelMessageReplies":
+                raise KeyboardInterrupt()
+            return self.fixture(server, tool, args)
+
+        with self.assertRaises(KeyboardInterrupt):
+            i.scan(db, NOW, interrupted)
+        db.close()
+        db = i.connect(path)
+        self.addCleanup(db.close)
+        self.assertEqual(i.status(db)["events"], 1)
+        self.assertEqual(i.status(db)["sources"]["teams-channel"], "interrupted")
+        i.scan(db, NOW + 10, self.fixture)
+        self.assertEqual(i.status(db)["events"], 5)
+
+
+if __name__ == "__main__":
+    unittest.main()
