@@ -7,10 +7,15 @@ before any future use. Even pending means an observed ask, not authorization
 or proof it remains open outside the available context.
 
 Each run reconciles the local queue, then examines at most two
-tags and two conversations (eight serial reads total). Do not list a whole
+tags and two conversations (eight serial reads total, including at most
+one signed-in profile read, kept in memory only). Do not list a whole
 chat or channel to find a reply. Chat context is the exact tag only; channel
 roots aren't available by ID. Only mail with preview signals or missing
 previews is examined. A negative preview is not proof of resolution.
+Mail coverage `ingested` means only that all locally queued refs for this
+conversation were read, not that Sent Items was searched or that no later
+reply exists. A direct ask is an observation, not an unanswered-work verdict.
+Even a linked sent reply isn't resolution.
 `changes` counts newly recorded revisions and this run's failures. `current`
 includes unchanged and waiting work. Exit 1 on partial or outstanding work,
 including during a retry cooldown; never assume an empty delta means success.
@@ -18,6 +23,7 @@ including during a retry cooldown; never assume an empty delta means success.
 import argparse
 from collections import Counter
 from contextlib import closing
+from functools import cache
 import hashlib
 import html
 from itertools import groupby
@@ -127,30 +133,124 @@ def text(row, limit=16384):
     return " ".join(content.split()).casefold()
 
 
-def mail(call, ids, root, count, evidence):
+def smtp(value):
+    if isinstance(value, str) and len(value) <= 254 and re.fullmatch(
+            r"[\w+-]+(?:\.[\w+-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
+            value, re.I | re.ASCII):
+        return value.lower()
+
+
+def mail_addresses(call):
+    """Only Graph mailbox addresses, not display names or sign-in aliases."""
+    try:
+        response = complete(call("m365-user", "GetMyDetails", {"select": "mail,proxyAddresses"}))
+        profile = complete(response.get("data", response))
+    except (i.Degraded, KeyError, ValueError, TypeError, AttributeError, OSError,
+            OverflowError, RecursionError):
+        return set()
+    primary = smtp(profile.get("mail"))
+    proxies = profile.get("proxyAddresses")
+    if not primary or not isinstance(proxies, list) or not all(isinstance(p, str) for p in proxies):
+        return set()
+    if [smtp(p[5:].strip()) for p in proxies if p.startswith("SMTP:")] != [primary]:
+        return set()
+    addresses = {smtp(p[5:].strip()) for p in proxies if p[:5].lower() == "smtp:"}
+    return addresses if None not in addresses else set()
+
+
+def mail_headers(row):
+    fields = row.get("internetMessageHeaders", [])
+    i.require(isinstance(fields, list))
+    for field in fields:
+        i.require(isinstance(field, dict) and isinstance(field.get("value"), str))
+        i.identifier(field.get("name"), r"[!-9;-~]+")  # RFC 5322: printable ASCII except space and colon
+        yield field["name"].lower(), field["value"]
+
+
+def mail_parties(row):
+    def address(person):
+        email = person.get("emailAddress") if isinstance(person, dict) else None
+        return smtp(email.get("address")) if isinstance(email, dict) else None
+
+    sender = address(row.get("sender"))
+    to = row.get("toRecipients")
+    if any(name.startswith("list-") or (name == "auto-submitted" and value.lower() != "no")
+           for name, value in mail_headers(row)):
+        return None
+    if (sender and sender == address(row.get("from")) and isinstance(to, list)
+            and len(to) == 1 and row.get("ccRecipients") == [] and row.get("bccRecipients") == []):
+        recipient = address(to[0])
+        if recipient:
+            return sender, recipient
+
+
+def linked_reply(ask, reply):
+    # Graph normally requires $select for headers; GetMessage has no such option.
+    # Never substitute a subject, conversation ID, References or quoted text.
+    parent, child = ask.get("internetMessageId"), reply.get("internetMessageId")
+    if parent == child or not all(isinstance(mid, str) and re.fullmatch(r"<[^<>\s@]+@[^<>\s@]+>", mid)
+                                  for mid in (parent, child)):
+        return False
+    parents = [value for name, value in mail_headers(reply) if name == "in-reply-to"]
+    return (parents == [parent] and i.timestamp(ask["sentDateTime"])
+            <= i.timestamp(ask["receivedDateTime"]) < i.timestamp(reply["sentDateTime"]))
+
+
+def mail(call, ids, root, count, latest, evidence, addresses):
     if count > MAIL_LIMIT:
         return "uncertain", "limited", "partial"
-    values = []
+    rows, values = [], []
     for ref in ids:
         response = complete(call("mail", "GetMessage", {"id": ref}))
         # GetMessage puts a human-readable success string in "message"
         # and the structured mail in "data".
         row = response.get("data", response.get("message", response))
-        if isinstance(row, str) and row.lstrip().startswith("{"):
+        if "data" in response and isinstance(row, str) and row.lstrip().startswith("{"):
             row = json.loads(row)
         complete(row)
         i.require(row["id"] == ref and row["conversationId"] == root, "mismatch")
-        i.require(row.get("isDraft", False) is False)
+        if (row.get("isDraft") is not False
+                or row.get("@odata.type", "#microsoft.graph.message") != "#microsoft.graph.message"):
+            return "uncertain", "unverified", "partial"
         body = row["body"]
         if isinstance(body, dict):
+            if body.get("contentType", "").lower() not in ("text", "html"):
+                return "uncertain", "unverified", "partial"
             body = body["content"]
         if isinstance(body, str) and len(body) > MAIL_BODY_LIMIT:
             return "uncertain", "oversized", "partial"
-        values.append(text(row, MAIL_BODY_LIMIT))
+        value = text(row, MAIL_BODY_LIMIT)
+        if (re.search(r"divRplyFwdMsg|gmail_quote|forwarded message|wrote:|写道[:：]", body, re.I)
+                or re.search(r'(?:^|\s)["“「‘]', value)):
+            value = ""
+        rows.append(row)
+        values.append(value)
         evidence.append(digest(ref, row.get("lastModifiedDateTime"), row["body"]))
-    # No verified sender identity or reply relation in intake mail refs.
-    if len(values) == 1 and i.explicit_ask(values[0]) and len(re.findall("[?？]", values[0])) <= 1:
-        return "pending", "explicit", "ingested"
+    # Newest first. Only a singleton or a single explicitly linked response
+    # can justify a profile read, leaving room within the eight-call budget.
+    if (len(rows) <= 2 and i.explicit_ask(values[-1])
+            and len(re.findall("[?？]", values[-1])) <= 1):
+        parties = mail_parties(rows[-1])
+        if not parties:
+            return "uncertain", "unverified", "ingested"
+        sender, recipient = parties
+        newest = rows[0]
+        if not (newest.get("sentDateTime") and newest.get("receivedDateTime")
+                and i.timestamp(newest["sentDateTime"]) <= i.timestamp(newest["receivedDateTime"]) == latest):
+            return "uncertain", "unverified", "partial"
+        if len(rows) == 2 and not (values[0] and mail_parties(newest) == (recipient, sender)
+                                   and linked_reply(rows[-1], newest)):
+            return "uncertain", "mixed", "ingested"
+        own = addresses()
+        if not own:
+            return "uncertain", "unverified", "partial"
+        if sender in own:
+            return "uncertain", "self", "ingested"
+        if recipient not in own:
+            return "uncertain", "indirect", "ingested"
+        if len(rows) == 2:
+            return "self-replied", "reply", "ingested"
+        return "pending", "direct-ask", "ingested"
     if all(re.match(r"^(?:fyi\b|for your information\b|no action required\b)", v)
            and not re.search("[?？]", v) and not i.explicit_ask(v) for v in values):
         return "informational", "notice", "ingested"
@@ -209,6 +309,7 @@ def teams(call, team, space, root, ref, count, names, evidence):
 def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
     prepare(db)
     counts = Counter()
+    addresses = cache(lambda: mail_addresses(call))
     with queue:
         queue.execute("BEGIN")
         progress = {s: (h, end) for s, h, end in queue.execute(
@@ -224,6 +325,11 @@ def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
             db.execute("""INSERT INTO jobs(work,service,version,due) VALUES (?,?,?,0)
                 ON CONFLICT(work) DO UPDATE SET version=excluded.version,due=0,revision=NULL
                 WHERE jobs.version!=excluded.version""", (work, item[0], version))
+        # Unbind old body-only pending mail, including jobs beyond this run's
+        # budget. Keep historical revisions and the intake version intact.
+        db.execute("""UPDATE jobs SET due=0,revision=NULL WHERE service='mail' AND EXISTS (
+            SELECT 1 FROM candidates c WHERE c.work=jobs.work AND c.revision=jobs.revision
+            AND c.status='pending' AND c.evidence='explicit')""")
         if recheck_partial:
             db.execute("""UPDATE jobs SET due=0 WHERE EXISTS (
                 SELECT 1 FROM candidates c WHERE c.work=jobs.work
@@ -238,13 +344,13 @@ def run(queue, db, now, names, call=i.amcp, *, recheck_partial=False):
             if work not in items:
                 continue
             item = items[work]
-            _, team, space, root, ids, count, _ = item
+            _, team, space, root, ids, count, latest = item
             evidence = []
             try:
                 if not healthy(progress, item, now):
                     result = "uncertain", "stale", "partial"
                 elif service == "mail":
-                    result = mail(call, ids, root, count, evidence)
+                    result = mail(call, ids, root, count, latest, evidence, addresses)
                 else:
                     result = teams(call, team, space, root, ids[0], count, names, evidence)
             except i.Degraded as error:

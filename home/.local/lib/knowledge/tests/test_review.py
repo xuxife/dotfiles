@@ -20,12 +20,27 @@ CHANNEL = "19:1@thread.skype"
 SELF = "x" * 3
 TAG = "<at>" + SELF + "</at>"
 ASK = TAG + " could you check?"
+OWN = "reader@example.test"
+ALIAS = "alternate@example.test"
+AUTHOR = "writer@example.test"
 
 
 def message(mid, body, mine=False):
     return {"id": str(mid), "createdDateTime": r.i.utc(NOW - 100 + mid),
             "from": {"displayName": SELF if mine else "0", "id": "1" if mine else "0"},
             "body": {"content": body}}
+
+
+def person(address):
+    return {"emailAddress": {"name": SELF, "address": address}}
+
+
+def letter(row, body, mine=False):
+    sender, to = (OWN, AUTHOR) if mine else (AUTHOR, OWN)
+    return {**row, "from": person(sender), "sender": person(sender), "toRecipients": [person(to)],
+            "ccRecipients": [], "bccRecipients": [], "isDraft": False, "sentDateTime": row["receivedDateTime"],
+            "internetMessageId": f"<{row['id']}@example.test>",
+            "body": body if isinstance(body, dict) else {"contentType": "text", "content": body}}
 
 
 class Review(unittest.TestCase):
@@ -41,6 +56,7 @@ class Review(unittest.TestCase):
         self.calls = []
         self.rows = {}
         self.page = {}
+        self.profile = {"mail": OWN, "proxyAddresses": ["SMTP:" + OWN, "smtp:" + ALIAS]}
 
     def connect(self):
         db = r.i.private_db(self.folder / "review")
@@ -51,11 +67,14 @@ class Review(unittest.TestCase):
         with self.queue:
             self.queue.execute("INSERT OR IGNORE INTO events VALUES (?,?,?,?,?,?,?,?)", event)
 
-    def add_mail(self, num, body, group=0):
+    def add_mail(self, num, body, group=0, mine=False):
         ref = str(num).zfill(16)
         root = str(group).zfill(16)
         self.add("mail", "", "", root, ref, NOW-100+num, 0, 0)
-        self.rows[ref] = {"message": {"id": ref, "conversationId": root, "body": body}}
+        row = letter({"id": ref, "conversationId": root,
+                      "receivedDateTime": r.i.utc(NOW-100+num)}, body, mine)
+        self.rows[ref] = {"message": "Read completed", "data": row}
+        return row
 
     def tag(self, num, body=ASK):
         self.add("teams", "", CHAT, CHAT, str(num), NOW-100+num, 1, 0)
@@ -63,6 +82,10 @@ class Review(unittest.TestCase):
 
     def invoke(self, server, tool, args):
         self.calls.append((server, tool, args))
+        if tool == "GetMyDetails":
+            if isinstance(self.profile, Exception):
+                raise self.profile
+            return self.profile
         if tool == "ListChannelMessageReplies":
             return self.page
         return self.rows[args.get("id", args.get("messageId"))]
@@ -129,21 +152,138 @@ class Review(unittest.TestCase):
                 ref, root = str(n).zfill(16), str(min(n, 3)).zfill(16)
                 row = {"id": ref, "conversationId": root, "receivedDateTime": r.i.utc(NOW-30+n)}
                 messages.append(dict(row, bodyPreview=preview, importance="normal"))
-                self.rows[ref] = {"message": "Read completed", "data": dict(row, body=preview)}
+                self.rows[ref] = {"message": "Read completed", "data": letter(row, preview)}
             return {"hasMoreResults": False, "rawResponse": json.dumps({"value": messages})}
 
         r.i.scan(self.queue, NOW, read, sources=("mail",))
         self.assertEqual(self.scan(), {"pending": 1, "uncertain": 1})
         self.assertEqual(self.current(), {str(1).zfill(16): "pending", str(4).zfill(16): "uncertain"})
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(sum(tool == "GetMessage" for _, tool, _ in self.calls), 3)
         for db in (self.queue, self.db):
             self.assertNotIn("请确认", "".join(db.iterdump()))
         self.assertEqual(self.scan(), {})
 
+    def test_mail_only_a_verified_direct_ask_is_pending(self):
+        group = person("group@example.test")
+        cases = [
+            ({}, "pending"),
+            ({"toRecipients": [person(ALIAS.upper())]}, "pending"),
+            ({"toRecipients": [group]}, "uncertain"),
+            ({"toRecipients": [group], "ccRecipients": [person(OWN)]}, "uncertain"),
+            ({"toRecipients": [person(OWN), group]}, "uncertain"),
+            ({"ccRecipients": [group]}, "uncertain"),
+            ({"bccRecipients": [group]}, "uncertain"),
+            ({"internetMessageHeaders": [{"name": "List-Id", "value": "list.example.test"}]}, "uncertain"),
+            ({"sender": person(ALIAS), "from": person(ALIAS)}, "uncertain"),
+            ({"sender": person(OWN)}, "uncertain"),
+            ({"sender": {"emailAddress": {"name": AUTHOR}}}, "uncertain"),
+            ({"toRecipients": [person(OWN + ", " + AUTHOR)]}, "uncertain"),
+            ({"ccRecipients": None}, "uncertain"),
+            ({"sentDateTime": r.i.utc(NOW+1)}, "uncertain"),
+            ({"receivedDateTime": None}, "uncertain"),
+            ({"isDraft": True}, "uncertain"),
+            ({"@odata.type": "#microsoft.graph.eventMessage"}, "uncertain"),
+            ({"body": "On Wednesday someone wrote:\nPlease check"}, "uncertain"),
+            ({"body": 'She said "Please check"'}, "uncertain"),
+            ({"body": {"contentType": "html", "content": "<blockquote>Please confirm</blockquote>"}},
+             "uncertain"),
+        ]
+        expected = {}
+        for n, (fields, status) in enumerate(cases, 1):
+            row = self.add_mail(n, "Please check the private draft", n)
+            row.update(fields)
+            expected[row["id"]] = status
+        for _ in range(0, len(cases), 2):
+            self.scan()
+        self.assertEqual(self.current(), expected)
+        self.assertEqual(self.db.execute("""SELECT DISTINCT evidence,coverage FROM candidates
+            WHERE status='pending'""").fetchall(), [("direct-ask", "ingested")])
+        output = (json.dumps(r.summary(self.db, self.scan())) + json.dumps(self.calls)
+                  + "".join(self.db.iterdump()) + "".join(self.queue.iterdump()))
+        for private in ("example.test", "private draft", "On Wednesday"):
+            self.assertNotIn(private, output)
+
+    def test_mail_no_profile_guess_or_auth_retry(self):
+        self.add_mail(1, "Please check", 1)
+        self.add_mail(2, "Please confirm", 2)
+        for profile in (r.i.Degraded("auth"), {"displayName": SELF, "userPrincipalName": OWN},
+                        {"mail": OWN, "proxyAddresses": ["SMTP:" + AUTHOR, "smtp:" + OWN]},
+                        dict(self.profile, partial=True)):
+            self.profile = profile
+            self.calls.clear()
+            self.scan(recheck_partial=True)
+            self.assertEqual(r.summary(self.db, {})["current"], {"uncertain": 2, "partial": 2})
+            self.assertEqual([call for call in self.calls if call[1] == "GetMyDetails"],
+                             [("m365-user", "GetMyDetails", {"select": "mail,proxyAddresses"})])
+        self.profile = {"data": {"mail": OWN, "proxyAddresses": ["SMTP:" + OWN]}}
+        self.assertEqual(self.scan(recheck_partial=True), {"pending": 2})
+
+    def test_mail_reply_needs_a_later_linked_sent_message_not_a_conversation(self):
+        def pair(n):
+            ask = self.add_mail(2*n, "Please review", n)
+            reply = self.add_mail(2*n+1, "Acknowledged", n, mine=True)
+            reply["internetMessageHeaders"] = [{"name": "In-Reply-To", "value": ask["internetMessageId"]}]
+            return ask, reply
+
+        _, sent = pair(1)
+        ask, unrelated = pair(2)
+        del unrelated["internetMessageHeaders"]
+        unrelated.update(subject="Re: Please review", body="In-Reply-To: " + ask["internetMessageId"])
+        pair(3)[1]["internetMessageHeaders"][0]["name"] = "References"
+        pair(4)[1]["internetMessageHeaders"][0]["value"] = "<other@example.test>"
+        _, duplicate = pair(5)
+        duplicate["internetMessageHeaders"] *= 2
+        ask, earlier = pair(6)
+        earlier["sentDateTime"] = ask["receivedDateTime"]
+        pair(7)[1]["isDraft"] = True
+        pair(8)[1]["toRecipients"] = [person("someone-else@example.test")]
+        pair(9)[1]["sender"] = person(AUTHOR)
+        pair(10)[0]["body"] = "> Please confirm"
+        del pair(11)[1]["internetMessageId"]
+        pair(12)[1]["receivedDateTime"] = r.i.utc(NOW+1)
+        pair(13)[1]["internetMessageHeaders"].append({"name": "Auto-Submitted", "value": "auto-replied"})
+        for _ in range(7):
+            self.scan()
+        counts = r.summary(self.db, {})["current"]
+        self.assertEqual(counts, {"self-replied": 1, "uncertain": 12, "partial": 2})
+        self.assertEqual(self.db.execute("""SELECT ref,evidence,coverage FROM candidates
+            WHERE status='self-replied'""").fetchall(), [(sent["id"], "reply", "ingested")])
+        self.assertNotIn("example.test", "".join(self.db.iterdump()))
+
+    def test_mail_profile_fits_read_budget_even_with_a_full_conversation(self):
+        self.tag(1)
+        self.tag(2)
+        ask = self.add_mail(1, "Please confirm")
+        reply = self.add_mail(2, "OK", mine=True)
+        reply["internetMessageHeaders"] = [{"name": "in-reply-to", "value": ask["internetMessageId"]}]
+        for n in range(3, 6):
+            self.add_mail(n, "FYI", 3)
+        self.assertEqual(self.scan(), {"pending": 2, "self-replied": 1, "informational": 1})
+        self.assertEqual(len(self.calls), 8)
+
+    def test_mail_legacy_pending_unbound_before_bounded_refresh(self):
+        self.tag(1)
+        self.scan()
+        for n in range(1, 4):
+            row = self.add_mail(n, "Please check", n)
+            del row["isDraft"]
+        with self.db:
+            for work, item in r.discover(self.queue):
+                if item[0] == "mail":
+                    self.db.execute("""INSERT INTO jobs(work,service,version,due,revision)
+                        VALUES (?,'mail',?,?,'old')""", (work, r.digest(item, True), NOW+r.FRESH))
+                    self.db.execute("""INSERT INTO candidates VALUES
+                        (?,'old','mail','','',?,?,'pending','explicit','ingested')""",
+                                    (work, item[3], item[4][0]))
+        self.scan()
+        self.assertEqual(r.summary(self.db, {})["current"],
+                         {"pending": 1, "uncertain": 2, "partial": 2, "awaiting_review": 1})
+        self.assertEqual(self.current()["1"], "pending")
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM candidates WHERE revision='old'").fetchone()[0], 3)
+
     def test_incomplete_mail_never_becomes_a_pending_decision(self):
         self.add_mail(1, "Please review " + "x" * 65536)
-        self.add_mail(2, "Please approve", 2)
-        del self.rows[str(2).zfill(16)]["message"]["conversationId"]
+        del self.add_mail(2, "Please approve", 2)["conversationId"]
         self.assertEqual(self.scan(), {"failed": 1, "error_malformed": 1, "uncertain": 1, "partial": 1})
         self.assertEqual(self.current(), {str(1).zfill(16): "uncertain"})
         unchanged = r.summary(self.db, self.scan())
@@ -154,9 +294,9 @@ class Review(unittest.TestCase):
         self.assertEqual(self.scan(), {})
 
     def test_quoted_or_unverified_mail_does_not_trigger_a_request(self):
-        self.add_mail(1, {"content": "<p>FYI</p><div>From: sender</div>Please confirm"})
-        self.add_mail(2, "Please confirm", 2)
-        self.rows[str(2).zfill(16)] = {"message": "Private status text"}
+        self.add_mail(1, {"contentType": "html", "content": "<p>FYI</p><div>From: sender</div>Please confirm"})
+        row = self.add_mail(2, "Please confirm: Private status text", 2)
+        self.rows[row["id"]] = {"message": json.dumps(row)}
         self.assertEqual(self.scan(), {"uncertain": 1, "failed": 1, "error_malformed": 1})
         self.assertNotIn("Private status text", "".join(self.db.iterdump()))
 
@@ -175,7 +315,7 @@ class Review(unittest.TestCase):
         self.db = self.connect()
         self.tag(1)
         self.assertEqual(self.scan(), {})
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(self.calls), 3)
 
     def test_late_mail_and_bounded_fairness(self):
         for n in range(1, 6):
@@ -214,13 +354,12 @@ class Review(unittest.TestCase):
             self.queue.execute("UPDATE progress SET checkpoint=?", (NOW+r.FRESH,))
         self.add_mail(5, "Please review", 5)
         self.assertEqual(self.scan(NOW+r.FRESH), {"pending": 1})
-        self.assertEqual([int(args["id"]) for _, _, args in self.calls], [4, 5])
+        self.assertEqual([int(args["id"]) for _, t, args in self.calls if t == "GetMessage"], [4, 5])
 
     def test_no_partial_conversation_or_cross_thread_fallback(self):
         for n in range(4):
             self.add_mail(n, "FYI")
-        self.add_mail(6, "FYI", 6)
-        self.rows[str(6).zfill(16)]["message"]["conversationId"] = "0" * 16
+        self.add_mail(6, "FYI", 6)["conversationId"] = "0" * 16
         self.assertEqual(self.scan(), {"failed": 1, "error_mismatch": 1, "uncertain": 1, "partial": 1})
         self.assertEqual(len(self.calls), 1)
 
