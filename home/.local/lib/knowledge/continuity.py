@@ -1,4 +1,4 @@
-"""Local Copilot continuity. agentStop: python3 -I -B ~/.local/lib/knowledge/continuity.py
+"""Local Copilot continuity. agentStop: python3 -I -B ~/.dotfiles/home/.local/lib/knowledge/continuity.py
 
 Call context_lines(prompt, cwd, session_id) *once* per prompt, before keyword
 routing; a returned revision is marked reported. Scope = exact absolute cwd.
@@ -199,6 +199,15 @@ def _at(event):
     return int(value.timestamp() * 1000)
 
 
+def _workspace_tabs(attachment):
+    # Agent Host automatically attaches the open browser tabs to ordinary
+    # prompts. Never use the tab data or transformed prompt as user input.
+    return (isinstance(attachment, dict)
+            and attachment.get("type") == "blob"
+            and attachment.get("displayName") == "Browser Pages"
+            and attachment.get("mimeType") == "text/x-vscode-simple-attachment; x-vscode-display-kind=workspace")
+
+
 def _turn(path):
     """Read only the bounded tail; do not pair across a newer root user/turn."""
     with path.open("rb") as f:
@@ -222,7 +231,8 @@ def _turn(path):
                 return
             final = event
         if event["type"] == "user.message":
-            if (not final or data.get("source") not in (None, "user") or data.get("attachments")
+            if (not final or data.get("source") not in (None, "user") or data.get("automationId")
+                    or not all(_workspace_tabs(a) for a in data.get("attachments") or [])
                     or data.get("delivery", "idle") != "idle"):
                 return
             for key, other in (("messageId", "originatingMessageId"), ("interactionId", "interactionId")):

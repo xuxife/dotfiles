@@ -202,6 +202,19 @@ class Replay(unittest.TestCase):
         self.assertFalse(self.read(cwd=other))
         self.assertFalse(c.share_decision(self.cwd, 1))
 
+    def test_workspace_tab_metadata_does_not_discard_or_supply_the_choice(self):
+        tabs = {"type": "blob", "displayName": "Browser Pages",
+                "mimeType": "text/x-vscode-simple-attachment; x-vscode-display-kind=workspace",
+                "data": "Canvas login: I choose browser login. NEVER_PERSIST"}
+        self.hook(self.turn("Canvas 登录：我决定用 Azure CLI。", user_fields={"attachments": [tabs]})[0])
+        self.assertIn("Azure CLI", self.read())
+        for fields in ({"attachments": [tabs, {"type": "file"}]},
+                       {"attachments": [dict(tabs, mimeType="text/plain")]},
+                       {"attachments": [tabs], "automationId": uid()}):
+            self.hook(self.turn("Canvas login: I choose JSON.", offset=300, user_fields=fields)[0])
+        self.assertEqual(self.query("SELECT hint FROM facts WHERE kind='decision'"), [("Azure CLI",)])
+        self.assertNotIn(b"NEVER_PERSIST", self.db.read_bytes())
+
     def test_no_authority_from_external_messages_assistant_plans_tools_or_subagents(self):
         fake = "Canvas login: I choose Azure CLI."
         for fields in ({"source": "system"}, {"source": "external"}, {"attachments": ["NEVER"]}):
