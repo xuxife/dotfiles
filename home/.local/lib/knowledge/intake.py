@@ -1,7 +1,10 @@
 """Read-only local intake. Run `python3 -I -B intake.py scan [--dry-run]`
 or `python3 -I -B intake.py status`. No scheduler, prompts, posts or login.
 Dry runs use an empty in-memory queue. Output is aggregate JSON; exit 1 means
-at least one source is not current. Retry scan to resume (up to two hours
+at least one selected source did not finish. Use `scan --source teams-mentions`
+to resume one source without re-reading the others. `through` is the exclusive
+UTC end of each successfully committed window, not a freshness guarantee.
+Retry scan to resume (up to two hours
 of backfill per run for mail/search, one day for the channel).
 Timeouts get up to two serial retries within the source's call budget;
 other transient failures get one.
@@ -327,8 +330,8 @@ def connect(path=None):
     return db
 
 
-def scan(db, now, invoke=amcp):
-    for source in SOURCES:
+def scan(db, now, invoke=amcp, *, sources=SOURCES):
+    for source in sources:
         with db:
             db.execute("INSERT OR IGNORE INTO progress VALUES (?, ?, NULL, 'interrupted')",
                        (source, now - 3600))
@@ -356,8 +359,12 @@ def scan(db, now, invoke=amcp):
 
 def status(db):
     health = {s: "never" for s in SOURCES}
-    health.update(db.execute("SELECT source, health FROM progress"))
-    return {"sources": health, "threads": db.execute("SELECT count(*) FROM queue").fetchone()[0],
+    through = dict.fromkeys(SOURCES)
+    for source, state, checkpoint in db.execute("SELECT source, health, checkpoint FROM progress"):
+        health[source] = state
+        if checkpoint is not None:
+            through[source] = utc(checkpoint)
+    return {"sources": health, "through": through, "threads": db.execute("SELECT count(*) FROM queue").fetchone()[0],
             "events": db.execute("SELECT count(*) FROM events").fetchone()[0]}
 
 
@@ -365,19 +372,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["status", "scan"])
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--source", choices=SOURCES, help="scan only this source")
     args = parser.parse_args()
+    if args.action == "status" and (args.source or args.dry_run):
+        parser.error("--source and --dry-run apply only to scan")
+    sources = (args.source,) if args.source else SOURCES
     os.umask(0o077)
     try:
         db = connect(None if args.dry_run else DB)
         if args.action == "scan":
-            scan(db, int(dt.datetime.now(dt.timezone.utc).timestamp()))
+            scan(db, int(dt.datetime.now(dt.timezone.utc).timestamp()), sources=sources)
         report = status(db)
         db.close()
     except (OSError, Degraded, sqlite3.Error):
         print('{"error":"local-state"}')
         return 1
     print(json.dumps(report, sort_keys=True))
-    return int(any(x != "ok" for x in report["sources"].values()))
+    return int(any(report["sources"][source] != "ok" for source in sources))
 
 
 if __name__ == "__main__":

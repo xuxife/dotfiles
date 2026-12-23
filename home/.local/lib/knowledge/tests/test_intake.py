@@ -102,6 +102,7 @@ class IntakeTest(unittest.TestCase):
     def test_late_duplicate_and_shared_channel_search_hit(self):
         i.scan(self.db, NOW, self.fixture)
         self.assertEqual(i.status(self.db), {"events": 5, "threads": 3,
+                                            "through": dict.fromkeys(i.SOURCES, i.utc(NOW)),
                                             "sources": dict.fromkeys(i.SOURCES, "ok")})
         self.fixture.late = True
         i.scan(self.db, NOW + 1, self.fixture)
@@ -252,7 +253,9 @@ class IntakeTest(unittest.TestCase):
         self.addCleanup(db.close)
         self.assertEqual(i.status(db)["events"], 1)
         self.assertEqual(i.status(db)["sources"]["teams-channel"], "interrupted")
-        i.scan(db, NOW + 10, self.fixture)
+        i.scan(db, NOW + 10, self.fixture, sources=("teams-channel", "teams-mentions"))
+        self.assertEqual(i.status(db)["through"], {"mail": i.utc(NOW), "teams-channel": i.utc(NOW + 10),
+                                                  "teams-mentions": i.utc(NOW + 10)})
         self.assertEqual(i.status(db)["events"], 5)
 
 
