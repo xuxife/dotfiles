@@ -28,7 +28,11 @@ against the current source before acting; no prompts are sent to another chat.
 
 Only a small safe vocabulary of literal choices, reports and next steps is
 persisted with opaque references. Unrecognized wording is not a verified
-decision. A same-workspace search pointer is a lead, not a binding.
+decision. A same-workspace search pointer is a lead, not a binding. When
+full-text search misses a mixed follow-up like `继续 Bark 通知`, the hook
+checks up to 256 short user turns
+(≤512 characters, last 30 days) in other sessions in the same directory.
+All terms must match one turn. Only session/turn pointers leave the lookup.
 The private `$XDG_STATE_HOME/copilot-continuity/continuity.sqlite3` (default
 `~/.local/state/`) expires observations after 14 days and decisions after 90.
 No background training or automatic rule promotion is implied. For offline

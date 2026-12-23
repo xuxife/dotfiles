@@ -234,11 +234,37 @@ class HookTest(Fixture):
                            (sid, cwd, "private heading"))
                 db.execute("insert into search_index values (?,?,'turn','1')",
                            ("violet orchard private body", sid))
-        out = self.run_hook(json.dumps({"sessionId": ids[0], "cwd": "/x",
-                                        "prompt": "继续上次那个 Violet Orchard 的工作"}))
-        self.assertIn(ids[1], out.stdout)
-        for value in ("private", ids[0], ids[2]):
-            self.assertNotIn(value, out.stdout)
+        for prompt in ("继续上次那个 Violet Orchard 的工作", "继续调研 Violet Orchard"):
+            out = self.run_hook(json.dumps({"sessionId": ids[0], "cwd": "/x", "prompt": prompt}))
+            self.assertIn(ids[1], out.stdout)
+            for value in ("private", ids[0], ids[2]):
+                self.assertNotIn(value, out.stdout)
+
+    def test_mixed_followup_requires_both_terms_in_one_recent_local_user_turn(self):
+        reader, target, other, noise = [f"8d4ed7db-28ba-44fa-95e7-{i:012d}" for i in range(4)]
+        with closing(sqlite3.connect(self.tmp / "sessions.db")) as db, db:
+            db.execute("""create table turns(id integer primary key, session_id text, turn_index integer,
+                          user_message text, assistant_response text, timestamp text)""")
+            for sid, cwd in ((reader, "/x"), (target, "/x"), (other, "/other"), (noise, "/x")):
+                db.execute("insert into sessions values (?,?,?,date('now'),date('now'))",
+                           (sid, cwd, "private"))
+            db.executemany("insert into turns values (null,?,?,?,'Bark 通知',datetime('now',?))", [
+                (target, 3, "更新 Bark 通知", "-2 days"),
+                (target, 7, "请改掉Bark通知里的 private 跳转", "-1 day"),
+                (reader, 1, "Bark 通知", "0 days"), (other, 2, "Bark 通知", "0 days"),
+                (noise, 1, "Bark 通知", "-31 days"), (noise, 2, "embark 通知", "0 days"),
+                (noise, 3, "Bark", "0 days"), (noise, 4, "通知", "0 days")])
+
+        def ask(prompt):
+            return self.run_hook(json.dumps({"sessionId": reader, "cwd": "/x", "prompt": prompt})).stdout
+
+        out = ask("继续上次那个 Bark 通知的工作")
+        self.assertEqual(out.count(target), 1)
+        self.assertIn("turn_index = 7", out)
+        for value in (reader, other, noise, "private", "跳转"):
+            self.assertNotIn(value, out)
+        self.assertNotIn(target, ask("继续 Bark 安装"))
+        self.assertEqual(ask("继续"), "")
 
     def test_procedure_brief_keeps_the_first_pinned_server(self):
         ctx = self.prompt("帮我看下这次 release 卡在哪个 region 了")

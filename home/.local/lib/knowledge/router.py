@@ -587,6 +587,30 @@ def textwrap_short(text, width):
     return text if len(text) <= width else text[: width - 1].rstrip() + "…"
 
 
+def mixed_turn_hits(con, topics, cwd, session, limit):
+    """FTS drops short Chinese terms and misses words inside unsegmented text."""
+    from continuity import UUID
+    if not UUID.fullmatch(session) or len(topics) > 6:
+        return []
+    patterns = [re.compile(re.escape(t) if CJK.fullmatch(t)
+                           else rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])") for t in topics]
+    rows = con.execute("""
+        SELECT t.session_id, t.turn_index, date(t.timestamp), lower(t.user_message)
+        FROM turns t JOIN sessions s ON s.id=t.session_id
+        WHERE s.cwd=? AND t.session_id!=? AND length(t.user_message) BETWEEN 1 AND 512
+          AND julianday(t.timestamp) BETWEEN julianday('now','-30 days') AND julianday('now')
+        ORDER BY julianday(t.timestamp) DESC, t.id DESC LIMIT 256""", (cwd, session))
+    leads = {}
+    for sid, turn, day, message in rows:
+        if (sid not in leads and UUID.fullmatch(sid) and isinstance(turn, int) and turn >= 0
+                and all(pattern.search(message) for pattern in patterns)):
+            leads[sid] = (f"[session {day}] -> session_store_sql on session_id '{sid}' "
+                          f"and turn_index = {turn}")
+            if len(leads) == limit:
+                break
+    return list(leads.values())
+
+
 def session_hits(q_terms, alias_hits, index, exclude_session=None, limit=2, cwd=None):
     if not SESSION_DB.exists():
         return []
@@ -622,7 +646,11 @@ def session_hits(q_terms, alias_hits, index, exclude_session=None, limit=2, cwd=
                 (match, exclude_session or "", cwd, cwd)).fetchall()
             if rows:
                 break
+        if (not rows and cwd and exclude_session and any(CJK.fullmatch(t) for t in q_terms)
+                and any(re.search("[a-z]", t) for t in cand)):
+            return mixed_turn_hits(con, q_terms, cwd, exclude_session, limit)
     except sqlite3.Error:
+        print("knowledge-router: session lookup unavailable", file=sys.stderr)
         return []
     finally:
         con.close()
