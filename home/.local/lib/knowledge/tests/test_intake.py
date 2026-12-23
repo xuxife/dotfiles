@@ -141,6 +141,34 @@ class IntakeTest(unittest.TestCase):
         i.scan(self.db, NOW + i.DAY, self.fixture)
         self.assertEqual(self.progress("mail"), (NOW + 3600, "backlog"))
 
+    def test_retry_only_transient_reads_without_replaying_other_pages(self):
+        for reason, succeeds, expected in (("failed", True, 2), ("timeout", False, 3),
+                                            ("throttled", True, 2), ("auth", False, 1)):
+            calls = []
+
+            def flaky(server, tool, args):
+                if tool == "ListChannelMessageReplies" and "nextLink" in args:
+                    calls.append(args.copy())
+                    if len(calls) == 1 or not succeeds:
+                        raise i.Degraded(reason)
+                return self.fixture(server, tool, args)
+
+            with self.subTest(reason=reason), patch.object(i.time, "sleep") as delay:
+                if succeeds:
+                    self.assertEqual(len(list(i.collect("teams-channel", NOW - 900, NOW, flaky))), 3)
+                else:
+                    with self.assertRaisesRegex(i.Degraded, reason):
+                        list(i.collect("teams-channel", NOW - 900, NOW, flaky))
+                self.assertEqual(calls, [calls[0]] * expected)
+                if reason == "throttled":
+                    delay.assert_called_once_with(60)
+
+    def test_upstream_timeout_does_not_look_like_an_empty_reply_page(self):
+        failure = subprocess.CompletedProcess([], 1, b'{"isError":true,"content":[{"text":"HTTP timeout"}]}', b"")
+        with patch.object(i.subprocess, "run", return_value=failure):
+            with self.assertRaisesRegex(i.Degraded, "timeout"):
+                i.amcp("teams", "ListChannelMessageReplies", {})
+
     def test_fail_closed_on_missing_replies_bad_ids_and_paging(self):
         i.scan(self.db, NOW, self.fixture)
         for bad in ({"skipped": 1}, {"isPartial": True}, {"status": "failed"},

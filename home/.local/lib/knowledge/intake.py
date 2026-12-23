@@ -3,6 +3,9 @@ or `python3 -I -B intake.py status`. No scheduler, prompts, posts or login.
 Dry runs use an empty in-memory queue. Output is aggregate JSON; exit 1 means
 at least one source is not current. Retry scan to resume (up to two hours
 of backfill per run for mail/search, one day for the channel).
+Timeouts get up to two serial retries within the source's call budget;
+other transient failures get one.
+Authentication errors, partial pages and invalid responses are not retried.
 
 The first attempt anchors one hour of history. Successful scans overlap by
 15 minutes for late indexing. AKS roots get seven extra days of lookback;
@@ -27,6 +30,7 @@ import re
 import sqlite3
 import stat
 import subprocess
+import time
 from urllib.parse import unquote, urlsplit
 
 
@@ -99,11 +103,14 @@ def amcp(server, tool, args):
         return check(json.loads(first["text"]))
     except (Degraded, ValueError, KeyError, TypeError) as error:
         error_text = result.stderr + result.stdout
-        if re.search(rb"\b(?:401|403)\b|aadsts|authenticat|consent|sign.in|access token|unauthorized",
-                     error_text, re.I):
+        if result.returncode == 3 or re.search(
+                rb"\b(?:401|403)\b|aadsts|authenticat|consent|sign.in|access token|unauthorized",
+                error_text, re.I):
             raise Degraded("auth") from None
-        if re.search(rb"\b429\b|throttl|too many requests", error_text, re.I):
+        if re.search(rb"\b429\b|throttl|too many requests|rate.limit", error_text, re.I):
             raise Degraded("throttled") from None
+        if result.returncode and re.search(rb"timeout|timed out|\b504\b", error_text, re.I):
+            raise Degraded("timeout") from None
         if isinstance(error, Degraded):
             raise
         raise Degraded("malformed") from None
@@ -266,9 +273,18 @@ def collect(source, start, end, invoke):
 
     def call(*args):
         nonlocal budget
-        require(budget > 0, "call-limit")
-        budget -= 1
-        return invoke(*args)
+        attempt = 0
+        while budget:
+            budget -= 1
+            try:
+                return invoke(*args)
+            except Degraded as error:
+                delays = {"failed": (2,), "timeout": (2, 5), "throttled": (60,)}.get(str(error), ())
+                if not budget or attempt >= len(delays):
+                    raise
+                time.sleep(delays[attempt])
+                attempt += 1
+        raise Degraded("call-limit")
 
     if source == "mail":
         return mail(call, start, end)
