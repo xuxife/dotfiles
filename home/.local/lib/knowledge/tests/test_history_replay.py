@@ -57,7 +57,8 @@ class ReplayTests(unittest.TestCase):
             def record(kind="user.message", **data):
                 return {"timestamp": when.isoformat(), "id": str(uuid.uuid4()), "type": kind, "data": data}
 
-            actual = record(content=feedback)
+            actual = dict(record(content=feedback), id=str(uuid.UUID(int=2)))
+            duplicate = dict(record(content=feedback), id=str(uuid.UUID(int=1)))
             entries = [record("session.start", sessionId=sid), record(content="other topic"),
                        record("session.resume"), record(content="other", transformedContent=feedback),
                        record(content=feedback, source="external"),
@@ -65,7 +66,7 @@ class ReplayTests(unittest.TestCase):
                        dict(record(content=feedback), parentAgentId="child"),
                        dict(record(content=feedback), isInjected=True),
                        record(content="“" + feedback + "”"), record(content=feedback + "?"),
-                       actual, record(content=feedback), record(content="Always run tests", automationId="auto")]
+                       actual, duplicate, record(content="Always run tests", automationId="auto")]
             path.write_text("".join(json.dumps(e) + "\n" for e in entries))
 
             def run():

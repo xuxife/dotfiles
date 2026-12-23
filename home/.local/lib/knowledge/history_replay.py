@@ -239,7 +239,8 @@ def correction_candidates(base, since, until):
         except OSError:
             counts["unreadable"] += 1
     seen, rows = set(), []
-    for when, sid, eid, topics, keys in sorted(candidates):
+    # Keep transcript order when two copies share a timestamp; UUIDs are random.
+    for when, sid, eid, topics, keys in sorted(candidates, key=lambda row: row[0]):
         if seen & keys:
             counts["duplicates"] += 1
             continue
