@@ -1,0 +1,45 @@
+---
+keywords: [tool map, which tool, tool by scenario, tools for release, tools for icm, tools for kusto, broken tools, tool health, what works]
+last_verified: 2026-12-23
+freshness_days: 30
+sources: [hub session fdd8b037 tool-health-2026-12-23 (58 integrations probed)]
+---
+
+# Tool map by scenario
+
+Start here when you know the job but not the tool. Each row names the tools
+that work on this devbox (probed 2026-12-23) and the runbook that holds the
+procedure. Discover exact tool names with `amcp tools <server>` or
+`amcp describe <server> <tool>`; never guess. Corp-login web pages (Teams,
+Power BI, ADO UI) cannot be opened in the VS Code browser; use amcp or CLIs.
+
+| Scenario | Use | Runbook |
+| --- | --- | --- |
+| Release, EV2, Managed SDP, rollback | `amcp ev2`, `amcp safefly`, `amcp change-ledger` (VPN), `amcp ado` (pipelines/builds), recipe `amcp ev2-rollout` | `ev2-release.md`, `managed-sdp-wait-durations.md`, `ccoa-change-freeze.md` |
+| IcM, on-call, CRI, live-site | `amcp icm`, `amcp smart-dri`, `amcp kusto`, recipe `amcp icm-link`; `az` and `kubectl` for read-only checks | `icm-investigation.md`, `incident-hypothesis-discipline.md`, `azure-internals.md` |
+| Kusto / KQL | `amcp kusto` (query, schema); find tables with `amcp bluebird` code search or saved ASI queries | `kusto-devinfra.md` |
+| ADO work items, PRs, pipelines | `amcp ado` (`-- --org msazure`), `amcp watch` / `finish-pr`, `amcp bluebird` (code/wiki search), `azureauth` for raw REST, recipe `amcp ado-bug` | `ado-pr-lifecycle.md`, `ado-task-defaults.md`, `agency-mcp-usage.md` |
+| E2E, standalone, underlay | `amcp ado` (builds/logs), `amcp kusto` (akse2e), `kubectl --context msfteastus` | `e2e-investigation.md`, `standalone-lifecycle.md`, `kubectl-contexts-*.md` |
+| Teams, mail, calendar, docs | `amcp teams`, `amcp mail`, `amcp calendar`, `amcp m365-copilot`, `amcp sharepoint` / `onedrive` / `word`, `amcp graph`, `amcp m365-user` | `teams-channel-triage.md`, `teams-helpdesk.md` |
+| Security, S360, CVE, privacy | `amcp s360-breeze`, `amcp s360-compliance`, `amcp dvdr`, `amcp security-context` (VPN), `amcp privacy-review`, `amcp service-tree`, recipe `amcp s360-untag` | `privacy-manager-mcp.md` |
+| Engineering systems (1ES, NetIso, CloudBuild) | `amcp es-chat`, `amcp enghub` (VPN), `amcp cloudbuild` | `agency-mcp-server-notes.md`, `1es-paved-path-tracking.md` |
+| GitHub | `gh` (account by org) | `github-accounts.md` |
+| Personal (Gmail, Drive, X, phone) | google-workspace MCP, `fx`, `agent-notify`, telegram-personal (alerts only) | `google-workspace-mcp.md`, `x-twitter-fxapi.md` |
+
+## Not working (2026-12-23)
+
+Check `agency-mcp-server-notes.md` before retrying these.
+
+| Tool | State | What it needs |
+| --- | --- | --- |
+| `atlas` | upstream returns "Server not initialized" | nothing local; wait for upstream |
+| `geneva-monitoring` | calls time out waiting on auth | no known fix; use `amcp kusto` on the Geneva-backed tables instead |
+| `geneva-actions`, `dgrep` | not signed in | a dSTS / browser sign-in by the user |
+| `datapedia` | `login-required` | the user runs `amcp datapedia-login` (opens a browser) |
+| `kubectl` contexts `hub`, `devwestus2` | API address no longer resolves | stale; only `msfteastus` was verified |
+| `fx` profile lookups | 404 upstream | posts and threads still work |
+
+If `amcp` reports `consent-required` for a server that worked before, delete
+that server's entry in `~/.local/agency/amcp_header_auth.json` (a 6-hour
+negative cache) and retry once. Only an exit code 3 with an `azureauth`
+command needs the user.

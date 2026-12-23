@@ -1,3 +1,10 @@
+---
+keywords: [amcp, agency mcp, mcp servers, tool discovery]
+last_verified: 2026-12-22
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
 # Reference: Agency MCP overview
 
 Discover integrations with `amcp search <words>`. Inspect Microsoft/Azure MCP

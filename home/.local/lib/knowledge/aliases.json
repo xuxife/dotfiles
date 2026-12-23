@@ -1,0 +1,401 @@
+{
+ "_doc": "Keyword/alias map for router.py. Daily knowledge loop may add aliases mechanically; see ~/hub/AGENTS.md.",
+ "aliases": {
+  "release": {
+   "terms": [
+    "ev2",
+    "rollout",
+    "managed sdp",
+    "msdp",
+    "bake",
+    "rollout status",
+    "stuck"
+   ],
+   "pin": [
+    "runbook:ev2-release",
+    "tool:ev2",
+    "tool:ev2/get_rollout_summary",
+    "tool:ev2/get_ev2_best_practices",
+    "runbook:managed-sdp-wait-durations",
+    "runbook:ccoa-change-freeze"
+   ],
+   "note": "Release/rollout: EV2 via `amcp search ev2 <words>`; call ev2/get_ev2_best_practices before other EV2 tools; never pass a Managed SDP wait_* below PT1M."
+  },
+  "发布": {
+   "same_as": "release"
+  },
+  "上线": {
+   "same_as": "release"
+  },
+  "rollout": {
+   "same_as": "release"
+  },
+  "ev2": {
+   "same_as": "release"
+  },
+  "msdp": {
+   "same_as": "release"
+  },
+  "managed sdp": {
+   "same_as": "release"
+  },
+  "freeze": {
+   "terms": [
+    "ccoa",
+    "change freeze",
+    "holiday"
+   ],
+   "pin": [
+    "runbook:ccoa-change-freeze"
+   ]
+  },
+  "封网": {
+   "same_as": "freeze"
+  },
+  "ccoa": {
+   "same_as": "freeze"
+  },
+  "incident": {
+   "terms": [
+    "icm",
+    "cri",
+    "live-site",
+    "oncall"
+   ],
+   "pin": [
+    "runbook:icm-investigation",
+    "runbook:incident-hypothesis-discipline",
+    "tool:icm"
+   ],
+   "note": "IcM: read the incident and its discussion first; never write to IcM without explicit approval for that exact write."
+  },
+  "icm": {
+   "same_as": "incident"
+  },
+  "cri": {
+   "same_as": "incident"
+  },
+  "sev2": {
+   "same_as": "incident"
+  },
+  "on-call": {
+   "same_as": "incident"
+  },
+  "oncall": {
+   "same_as": "incident"
+  },
+  "值班": {
+   "same_as": "incident"
+  },
+  "事故": {
+   "same_as": "incident"
+  },
+  "pull request": {
+   "terms": [
+    "pr",
+    "ado",
+    "review",
+    "merge"
+   ],
+   "pin": [
+    "runbook:ado-pr-lifecycle",
+    "tool:ado",
+    "runbook:agency-mcp-usage"
+   ],
+   "note": "PRs: follow ado-pr-lifecycle (merge-ready = all checks green and Agency threads resolved); GitHub PRs use gh with the right account."
+  },
+  "pr": {
+   "same_as": "pull request"
+  },
+  "ado": {
+   "terms": [
+    "azure devops",
+    "pipeline",
+    "build",
+    "work item"
+   ],
+   "pin": [
+    "tool:ado",
+    "runbook:ado-task-defaults"
+   ]
+  },
+  "work item": {
+   "terms": [
+    "ado task",
+    "jash"
+   ],
+   "pin": [
+    "runbook:ado-task-defaults",
+    "tool:ado"
+   ]
+  },
+  "github": {
+   "terms": [
+    "gh",
+    "account"
+   ],
+   "pin": [
+    "runbook:github-accounts",
+    "tool:gh"
+   ]
+  },
+  "kusto": {
+   "terms": [
+    "kql",
+    "adx",
+    "asi",
+    "query"
+   ],
+   "pin": [
+    "runbook:kusto-devinfra",
+    "tool:kusto",
+    "tool:asi"
+   ],
+   "note": "Kusto: a saved ASI query (`amcp search asi <words>`) is often the best starting point."
+  },
+  "kql": {
+   "same_as": "kusto"
+  },
+  "asi": {
+   "same_as": "kusto"
+  },
+  "teams": {
+   "terms": [
+    "channel",
+    "chat",
+    "triage"
+   ],
+   "pin": [
+    "runbook:teams-helpdesk",
+    "skill:teams-channel-triage",
+    "runbook:teams-channel-triage"
+   ],
+   "note": "Never post to Teams without explicit approval."
+  },
+  "vpn": {
+   "terms": [
+    "azvpn",
+    "403",
+    "corpnet"
+   ],
+   "pin": [
+    "runbook:azvpn-devbox"
+   ]
+  },
+  "az login": {
+   "terms": [
+    "azure cli",
+    "entra",
+    "login"
+   ],
+   "pin": [
+    "runbook:interactive-az-login"
+   ]
+  },
+  "underlay": {
+   "terms": [
+    "kubectl",
+    "context",
+    "msftprod",
+    "ame",
+    "buildfarm"
+   ],
+   "pin": [
+    "runbook:kubectl-contexts-msftprod",
+    "runbook:kubectl-contexts-ame"
+   ]
+  },
+  "buildfarm": {
+   "same_as": "underlay"
+  },
+  "paunderlay": {
+   "same_as": "underlay"
+  },
+  "1es": {
+   "terms": [
+    "pipeline",
+    "pool",
+    "netiso",
+    "eschat"
+   ],
+   "pin": [
+    "runbook:agency-mcp-server-notes"
+   ],
+   "note": "1ES/engineering-systems questions: ask ESChat via amcp (see es-chat in agency-mcp-server-notes)."
+  },
+  "patching": {
+   "terms": [
+    "copa",
+    "dalec",
+    "kpatch",
+    "paved path"
+   ],
+   "pin": [
+    "runbook:1es-paved-path-tracking"
+   ]
+  },
+  "privacy": {
+   "terms": [
+    "gdpr",
+    "s360",
+    "privacy manager",
+    "data classification"
+   ],
+   "pin": [
+    "runbook:privacy-manager-mcp",
+    "tool:privacy-review"
+   ]
+  },
+  "mac": {
+   "terms": [
+    "macbook",
+    "android",
+    "adb",
+    "iroh"
+   ],
+   "pin": [
+    "runbook:mac-remote-access"
+   ]
+  },
+  "twitter": {
+   "terms": [
+    "x",
+    "tweet",
+    "fx"
+   ],
+   "pin": [
+    "runbook:x-twitter-fxapi",
+    "tool:fx"
+   ]
+  },
+  "推特": {
+   "same_as": "twitter"
+  },
+  "gmail": {
+   "terms": [
+    "google",
+    "drive",
+    "calendar"
+   ],
+   "pin": [
+    "runbook:google-workspace-mcp"
+   ]
+  },
+  "monitor": {
+   "terms": [
+    "watch",
+    "poll",
+    "wait",
+    "babysit"
+   ],
+   "pin": [
+    "runbook:async-monitoring-pattern"
+   ]
+  },
+  "盯着": {
+   "same_as": "monitor"
+  },
+  "worktree": {
+   "terms": [
+    "repo",
+    "clone",
+    "partial clone"
+   ],
+   "pin": [
+    "runbook:repo-index"
+   ],
+   "note": "Never fetch bare SHAs in blob:none clones such as aks-rp without GIT_NO_LAZY_FETCH=1."
+  },
+  "e2e subscription": {
+   "terms": [
+    "aks-e2e-sp",
+    "service principal"
+   ],
+   "pin": [
+    "runbook:aks-e2e-sp-login"
+   ]
+  },
+  "what did we decide": {
+   "terms": [
+    "decided",
+    "decision",
+    "before",
+    "last time"
+   ],
+   "pin": [
+    "skill:recall"
+   ],
+   "note": "Prior decisions: use the recall skill (sessions, hub journal, memories) before answering."
+  },
+  "之前": {
+   "same_as": "what did we decide"
+  },
+  "上次": {
+   "same_as": "what did we decide"
+  },
+  "决定": {
+   "same_as": "what did we decide"
+  },
+  "last time": {
+   "same_as": "what did we decide"
+  },
+  "previously": {
+   "same_as": "what did we decide"
+  },
+  "standalone": {
+   "terms": [
+    "deploy-controller",
+    "e2eBuildVersion"
+   ],
+   "pin": [
+    "runbook:standalone-lifecycle"
+   ],
+   "note": "Delete a standalone only with: kubectl delete --context msfteastus -n deploy-controller-system deploys -l e2eBuildVersion=<build version>"
+  },
+  "e2e": {
+   "terms": [
+    "build",
+    "babysit",
+    "failure bucket",
+    "flake"
+   ],
+   "pin": [
+    "runbook:e2e-investigation"
+   ]
+  },
+  "babysit": {
+   "same_as": "e2e"
+  },
+  "ci check": {
+   "same_as": "pull request"
+  },
+  "gate": {
+   "same_as": "pull request"
+  },
+  "merge conflict": {
+   "same_as": "pull request"
+  },
+  "backport": {
+   "same_as": "pull request"
+  },
+  "agency comment": {
+   "same_as": "pull request"
+  },
+  "winterchimes": {
+   "terms": [
+    "cve",
+    "red flag",
+    "image patching",
+    "acr"
+   ],
+   "pin": [
+    "runbook:kusto-devinfra",
+    "runbook:standalone-lifecycle",
+    "runbook:1es-paved-path-tracking"
+   ]
+  },
+  "cve": {
+   "same_as": "winterchimes"
+  }
+ }
+}

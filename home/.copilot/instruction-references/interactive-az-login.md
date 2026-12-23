@@ -1,10 +1,17 @@
-# Personal instructions: use interactive az login (NOT device code)
+---
+keywords: [az login, azure cli login, entra login, device code, azureauth]
+last_verified: 2026-09-29
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 180
+---
+
+# Reference: use interactive az login (NOT device code)
 
 On this headless devbox, **always use the normal interactive `az login` browser
 flow. Do NOT use `--use-device-code`.**
 
 I have `~/.local/bin/xdg-open` installed, which reverse-tunnels the OAuth
-`localhost` callback port back to this devbox over Tailscale (runs `open` on my
+`localhost` callback port back to this devbox over `iroh-ssh` (runs `open` on my
 laptop). That means the standard interactive login callback works end-to-end
 from here, so device-code flow is unnecessary.
 

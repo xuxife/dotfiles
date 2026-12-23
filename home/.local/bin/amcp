@@ -5,6 +5,7 @@ Tokens come from the azureauth cache (silent). Keeps zero MCP context in chat.
 
 Usage:
   amcp --help
+  amcp find <words> [--json] [--eval | --misses | --stale]
   amcp search <words> [--server S] [--refresh]
   amcp describe <server> <tool>
   amcp tools <name> [--full] [-- mcp-args...]
@@ -2227,6 +2228,8 @@ def icm_link(argv):
 
 HELP = """Usage: amcp <command>
 
+  find <words> [--json]                         Route a task: runbooks, skills, tools, notes, past sessions
+  find --eval | --misses | --stale              Knowledge-loop maintenance (golden eval, zero-hit log, aging)
   search <words> [--server S] [--refresh]        Find tools and local integrations
   describe <server> <tool>                      Inspect parameters, access and example
   call <server> <tool> '<json>' [-- mcp-args...]  Invoke; JSON defaults to '{}'
@@ -2630,6 +2633,11 @@ def main():
     if not a:
         print(HELP, end="", file=sys.stderr)
         sys.exit(2)
+    if a[0] == "find":
+        # Broad offline router: tools + our runbooks/skills + hub notes + past sessions.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib" / "knowledge"))
+        import router
+        sys.exit(router.main(a[1:]))
     if a[0] in ("search", "describe"):
         try:
             result = search_tools(a[1:]) if a[0] == "search" else describe_tool(a[1:])

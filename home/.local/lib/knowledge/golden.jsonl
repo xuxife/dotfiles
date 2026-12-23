@@ -1,0 +1,35 @@
+{"query": "帮我看下这次 release 卡在哪个 region 了", "expect": ["tool:ev2"]}
+{"query": "queue a manual managed SDP run and skip the bakes", "expect": ["runbook:managed-sdp-wait-durations"]}
+{"query": "waitRegion ValidationFailed duration not in allowed range", "expect": ["runbook:managed-sdp-wait-durations"]}
+{"query": "can we roll out next week or is there a holiday freeze?", "expect": ["runbook:ccoa-change-freeze"]}
+{"query": "investigate IcM 51234567, the customer says nodes are NotReady", "expect": ["runbook:icm-investigation"]}
+{"query": "这个 CRI 是什么情况，帮我看看", "expect": ["runbook:icm-investigation"]}
+{"query": "review the comments on my ADO pull request and tell me what is blocking merge", "expect": ["tool:ado"]}
+{"query": "create an ADO task for Jash and link it to my PR", "expect": ["runbook:ado-task-defaults"]}
+{"query": "which github account should I use to comment on Azure/azure-cli?", "expect": ["runbook:github-accounts"]}
+{"query": "write a KQL query for apiserver latency of this cluster", "expect": ["tool:kusto"]}
+{"query": "catch up on the AKS dev infra teams channel", "expect": ["skill:teams-channel-triage"]}
+{"query": "az login keeps failing on this devbox", "expect": ["runbook:interactive-az-login"]}
+{"query": "I get a 403 from the internal portal, is it the VPN?", "expect": ["runbook:azvpn-devbox"]}
+{"query": "kubectl to the msftprod buildfarm underlay", "expect": ["runbook:kubectl-contexts-msftprod"]}
+{"query": "check the 1ES patching chats about copa and dalec", "expect": ["runbook:1es-paved-path-tracking"]}
+{"query": "annual privacy review in Privacy Manager for our service", "expect": ["runbook:privacy-manager-mcp"]}
+{"query": "read this X thread https://x.com/someone/status/123", "expect": ["runbook:x-twitter-fxapi"]}
+{"query": "connect to my mac and take a screenshot of the android phone", "expect": ["runbook:mac-remote-access"]}
+{"query": "watch the build and ping me when it finishes", "expect": ["runbook:async-monitoring-pattern"]}
+{"query": "what did we decide before about Telegram as an entry point?", "expect": ["skill:recall"]}
+{"query": "上次我们怎么处理 standalone 删除的？", "expect": ["skill:recall"]}
+{"query": "set up a new worktree for aks-rp", "expect": ["runbook:repo-index"]}
+{"query": "I don't have access to the AKS E2E subscription", "expect": ["runbook:aks-e2e-sp-login"]}
+{"query": "draft an email in gmail to the team", "expect": ["runbook:google-workspace-mcp"]}
+{"query": "你读一下这个 ev2 release https://ra.ev2portal.azure.net/#/rollouts/Prod/x/y/z", "expect": ["runbook:ev2-release"]}
+{"query": "已经 merge，你来 build + release 到 staging + sea", "expect": ["runbook:ev2-release"]}
+{"query": "18353269 的 ci check 挂了，你修一下，然后读一下 agency comment", "expect": ["runbook:ado-pr-lifecycle"]}
+{"query": "可以，开一个 backport PR 吧", "expect": ["runbook:ado-pr-lifecycle"]}
+{"query": "清理一下过期的 standalone", "expect": ["runbook:standalone-lifecycle"]}
+{"query": "standalone-261213hvqezx 删掉", "expect": ["runbook:standalone-lifecycle"]}
+{"query": "重新看看 e2e 最新的状况，你接手剩下的几个 failure 桶", "expect": ["runbook:e2e-investigation"]}
+{"query": "你帮我准备一下 draft 回复这个 teams 消息", "expect": ["runbook:teams-helpdesk"]}
+{"query": "这个 standalone 用的 branch 太老了，被 winterchimes flag 了", "expect": ["runbook:standalone-lifecycle"]}
+{"query": "我需要处理 icm 51234567 总结一下问题，有没有类似的 icm 或者 ado work item", "expect": ["runbook:icm-investigation"]}
+{"query":"我想查最近 E2E 失败的 build 分布，应该用哪个 Kusto cluster","expect":["runbook:kusto-devinfra","runbook:e2e-investigation"]}

@@ -1,3 +1,10 @@
+---
+keywords: [mcp auth, server quirks, eschat, es chat, 1es, enghub, ev2 endpoints, teams mcp, mail mcp, consent, azureauth, header auth]
+last_verified: 2026-12-22
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 60
+---
+
 # Reference: Agency MCP server notes
 
 ## Current audit: 2026-11-30

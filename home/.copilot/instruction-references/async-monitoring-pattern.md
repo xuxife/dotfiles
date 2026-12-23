@@ -1,4 +1,18 @@
-# Personal instructions: prefer self-notifying async waits over detached polling
+---
+keywords: [monitor, watch, poll, wait, long-running, notify on completion, babysit]
+last_verified: 2026-10-28
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 120
+---
+
+# Reference: prefer self-notifying async waits over detached polling
+
+For an **ADO/GitHub PR**, prefer `agency watch finish-pr` over a hand-written
+model-driven polling loop. Read the PR-watching section of `agency-mcp-usage.md`
+first: start with `--once --dry-run`, and get approval before writable watcher
+behavior such as policy requeues or branch updates. The native watcher still
+needs the attached async execution, hard timeout and terminal reporting below.
+It is not a generic watcher for standalone builds, releases, or unrelated URLs.
 
 When I ask you to "monitor", "watch", "poll", "keep an eye on", or "wait for"
 something long-running (a CI build, a rollout, a job, a URL becoming healthy,

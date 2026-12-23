@@ -1,6 +1,9 @@
 ---
 name: recall
 description: Read-only retrieval of what xuxife and past agent sessions already know about a topic, repo, PR, incident ID, or keyword set, returned as a compact sourced "Relevant context" block (≤ ~15 lines, every line cited). It searches past Copilot sessions (session_store_sql, local FTS5 plus cloud metadata, which also covers Mac sessions), ~/hub/state (ledger, journal), the instruction-references runbooks, and the Copilot memories in context. Use it before writing a prompt for a child session or subagent, when starting work on something that has likely come up before, and whenever the user asks "我们之前怎么做的 / 上次结论是什么 / what did we learn about X / have we seen this before / recall X / 回忆一下". Prefer it over ad-hoc session_store_sql searches whenever the goal is prior context rather than a one-off statistic.
+keywords: [recall, what did we decide, before, last time, prior decision, 之前, 上次, 回忆]
+last_verified: 2026-12-22
+freshness_days: 90
 ---
 
 # Recall

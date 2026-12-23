@@ -1,4 +1,11 @@
-# Personal instructions: Teams channel triage output
+---
+keywords: [teams channel, teams triage, catch up teams, teams chat, unread messages]
+last_verified: 2026-09-15
+verified_by: file last edited (baseline 2026-12-22)
+freshness_days: 90
+---
+
+# Reference: Teams channel triage output
 
 When helping me triage / catch up on a Microsoft Teams channel:
 
