@@ -237,12 +237,43 @@ def _workspace_tabs(attachment):
             and attachment.get("mimeType") == "text/x-vscode-simple-attachment; x-vscode-display-kind=workspace")
 
 
-def _turn(path):
+def _stop_offset(path, session, timestamp):
+    """The CLI can invoke agentStop before flushing the final event batch."""
+    deadline = time.monotonic() + 0.35
+    with path.open("rb") as f:
+        previous = -1
+        while True:
+            size = os.fstat(f.fileno()).st_size
+            if size != previous:
+                previous = size
+                start = max(0, size - 65536)
+                f.seek(start)
+                tail = f.read(size - start)
+                offset = size
+                for line in reversed(tail.splitlines(keepends=True)):
+                    offset -= len(line)
+                    if b'"agentStop"' not in line or b'"hook.start"' not in line:
+                        continue
+                    if (start and offset == start) or not line.rstrip().endswith(b"}"):
+                        continue
+                    event = json.loads(line)
+                    data = event["data"]
+                    if event["type"] != "hook.start" or data.get("hookType") != "agentStop":
+                        continue
+                    marker = data["input"]
+                    if marker.get("sessionId") == session and marker.get("timestamp") == timestamp:
+                        return offset
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            time.sleep(0.02)
+
+
+def _turn(path, end=None):
     """Read only the bounded tail; do not pair across a newer root user/turn."""
     with path.open("rb") as f:
-        size = os.fstat(f.fileno()).st_size
+        size = os.fstat(f.fileno()).st_size if end is None else end
         f.seek(max(0, size - MAX_TAIL))
-        lines = f.read(MAX_TAIL).split(b"\n")
+        lines = f.read(min(size, MAX_TAIL)).split(b"\n")
     if size > MAX_TAIL:
         del lines[0]
     final = completion = None
@@ -317,7 +348,9 @@ def capture(payload):
     if ((supplied and Path(supplied) != path) or path.parent.is_symlink()
             or path.is_symlink() or not path.is_file()):
         raise ValueError
-    pair = _turn(path)
+    timestamp = payload.get("timestamp")
+    end = _stop_offset(path, session, timestamp) if isinstance(timestamp, int) else None
+    pair = _turn(path, end)
     if not pair:
         return
     user, final = pair

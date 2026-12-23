@@ -231,6 +231,21 @@ class Replay(unittest.TestCase):
         self.assertIn("user stated next: run tests", lines)
         self.assertNotIn("tests passed", lines)
 
+    def test_delayed_flush_waits_for_this_stop_not_an_earlier_or_later_turn(self):
+        one = self.turn("Canvas login: I choose SQLite")[0]
+        path = Path(one["transcriptPath"])
+        first = path.read_bytes()
+        two = self.turn("Canvas login: I choose JSON", session=one["sessionId"], offset=200)[0]
+        self.turn("Canvas login: I choose Go", session=one["sessionId"], offset=400)
+        complete = path.read_bytes()
+        path.write_bytes(first)
+        with patch.object(c.time, "sleep", side_effect=lambda _: path.write_bytes(complete)):
+            c.capture(two)
+        lines = self.read()
+        self.assertIn("JSON", lines)
+        self.assertNotIn("SQLite", lines)
+        self.assertNotIn("Go", lines)
+
     def test_explicit_share_only_choice_not_step_and_revocation_on_change(self):
         one, _, final = self.turn("Canvas login: I choose Azure CLI. Next: run tests")
         self.hook(one)
