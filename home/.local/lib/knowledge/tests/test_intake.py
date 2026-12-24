@@ -269,10 +269,6 @@ class IntakeTest(unittest.TestCase):
 
         omit = True
         i.scan(self.db, NOW, read, sources=("teams-mentions",))
-        self.assertEqual(self.progress("teams-mentions"), (None, "partial"))
-        self.assertFalse(calls)
-        omit = False
-        i.scan(self.db, NOW, read, sources=("teams-mentions",))
         self.assertEqual(self.progress("teams-mentions"), (NOW, "ok"))
         self.assertEqual(calls, [CHAT])
         self.assertEqual(i.status(self.db)["events"], 1)

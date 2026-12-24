@@ -300,9 +300,9 @@ def search(call, term, start, end):
             # Split on sent time; createdDateTime can round across a split.
             require(right - left > 1 and rows, "partial")
             middle = (left + right) // 2
-            halves = window(left, middle) | window(middle, right)
-            require(rows.keys() <= halves.keys(), "partial")
-            return halves
+            # Halves can miss a hit the wider query returned (sent time vs
+            # split rounding); keep both so no seen hit is dropped.
+            return rows | window(left, middle) | window(middle, right)
         raise Degraded("page-limit")
 
     yield from window(start, end).values()
