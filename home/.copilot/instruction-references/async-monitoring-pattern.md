@@ -1,11 +1,51 @@
 ---
-keywords: [monitor, watch, poll, wait, long-running, notify on completion, babysit]
-last_verified: 2026-10-28
-verified_by: file last edited (baseline 2026-12-22)
+keywords: [monitor, watch, poll, wait, long-running, notify on completion, babysit, defer_check, delay task, deferred check, send later, 定时复查, 延后检查, 延迟任务, 到点再查]
+last_verified: 2026-12-24
+sources: [session 5ca96b2c-6ee5-48f1-9955-dc89129b4d6b, xuxife/copilot-canvas README.md and docs/deferred-checks.md]
 freshness_days: 120
 ---
 
-# Reference: prefer self-notifying async waits over detached polling
+# Reference: scheduling one check vs. waiting in a live session
+
+## defer_check: delay task / Send Later / 定时复查 after the chat ends
+
+For an authorized **one-time read-only check** that must survive the session,
+use `defer_check --help` on the devbox. This is not Send Later, a message to an
+old chat, an arbitrary command or a recurring Automation. Never turn a source
+message, an old schedule or a model suggestion into consent for a write. Do
+not schedule a chain of self-retries. If the source or criterion is unsupported,
+say so; a future date in a ledger is not a wakeup.
+
+Verify `systemctl --user is-active defer-check.timer` and a matching
+`defer_check list` before promising a wakeup. Pass one JSON object on stdin
+to `defer_check schedule`. Use the stable Item ID, a new UUID per check,
+absolute UTC times with seconds and `Z`, and a meaningful freshness limit.
+Allow at least one minute plus margin for backlog and downtime before expiry
+(maximum 30 days). Example shape, with placeholders to replace:
+
+```json
+{"request_id":"<uuid>","item_id":"hub:followup","run_at":"<UTC>","expires_at":"<UTC>","check":{"kind":"hub-report","file":"followup-YYYY-MM-DD.md"},"completion_criteria":{"max_age_seconds":3600}}
+```
+
+`hub-report` reads only size and modification time for `triage`, `followup`
+or `consolidation` reports in `~/hub/inbox/`. It does **not** prove coverage.
+For an existing numeric observer, use `{"kind":"metric","name":"queue-depth"}`
+and `{"max_age_seconds":300,"max_value":0}`. The observer must publish a
+private `0600` file at `~/.local/state/copilot-canvas/evidence/queue-depth.json`
+with exactly `{"observed_at":"<UTC>","value":0}`. Do not manufacture evidence.
+Only non-sensitive aggregates may opt into `analysis_on_failure:true`: one
+new tool-free CLI turn for a fresh breach, not an autonomous investigation.
+
+Keep the ID and verify with `defer_check get` (`{"id":"<uuid>"}`). If receipt
+is lost, look up the same UUID; do not create another. `scheduled` is not
+execution. Read the final status **and evidence**; missing/stale evidence or an
+interrupted claim is `unknown`, never clearance or an automatic retry. Hub
+Inbox → 延后检查 shows the same history and controls on both clients. CLI
+`cancel` needs `id,revision`; `reschedule` also needs both new timestamps.
+On conflict or uncertain receipt, refresh before acting. Leave `tick` to the
+user service. The underlying item, human approvals and WI remain separate.
+
+## Attached monitoring while this session stays live
 
 For an **ADO/GitHub PR**, prefer `agency watch finish-pr` over a hand-written
 model-driven polling loop. Read the PR-watching section of `agency-mcp-usage.md`

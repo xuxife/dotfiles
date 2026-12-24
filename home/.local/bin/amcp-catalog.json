@@ -1,5 +1,15 @@
 [
   {
+    "server": "defer_check",
+    "id": "schedule",
+    "trigger": "defer_check|delay task|deferred check|send later|定时复查|延后检查|延迟任务|到点再查",
+    "name": "defer_check (devbox deferred checks, delay task)",
+    "purpose": "Schedule a one-time report or metric check by item, list outcomes, cancel or reschedule. Not Send Later into a chat.",
+    "access": "write",
+    "example": "defer_check --help",
+    "reference": "async-monitoring-pattern.md"
+  },
+  {
     "server": "gh",
     "id": "read",
     "trigger": "github|gh",

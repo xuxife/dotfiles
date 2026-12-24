@@ -313,6 +313,39 @@
   "盯着": {
    "same_as": "monitor"
   },
+  "defer_check": {
+   "terms": [
+    "deferred check",
+    "delay task",
+    "定时复查"
+   ],
+   "pin": [
+    "runbook:async-monitoring-pattern",
+    "tool:defer_check/schedule"
+   ],
+   "note": "For an authorized report/metric check after the chat ends: `defer_check --help` on devbox. A receipt is not completion; never queue a message to an old chat."
+  },
+  "delay task": {
+   "same_as": "defer_check"
+  },
+  "deferred check": {
+   "same_as": "defer_check"
+  },
+  "send later": {
+   "same_as": "defer_check"
+  },
+  "定时复查": {
+   "same_as": "defer_check"
+  },
+  "延后检查": {
+   "same_as": "defer_check"
+  },
+  "延迟任务": {
+   "same_as": "defer_check"
+  },
+  "到点再查": {
+   "same_as": "defer_check"
+  },
   "worktree": {
    "safety": true,
    "terms": [

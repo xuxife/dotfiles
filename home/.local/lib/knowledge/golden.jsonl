@@ -73,3 +73,6 @@
 {"query":"看一下最新消息里有没有 icm 邮件","expect":["runbook:notification-feed"],"k":1}
 {"query":"notification feed","expect":["runbook:notification-feed"],"k":1}
 {"query":"ev2 rollout 通知","expect":["runbook:notification-feed"],"k":3}
+{"query":"copilot 有提供工具可以 delay task 吗？","expect":["runbook:async-monitoring-pattern","tool:defer_check/schedule"],"k":2}
+{"query":"Send Later 方便我们双端（iOS和原生 vscode）支持吗？","expect":["runbook:async-monitoring-pattern","tool:defer_check/schedule"],"k":2}
+{"query":"原会话结束后定时复查报告","expect":["runbook:async-monitoring-pattern","tool:defer_check/schedule"],"k":2}
