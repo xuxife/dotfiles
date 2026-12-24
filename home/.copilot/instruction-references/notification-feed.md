@@ -64,8 +64,13 @@ never starves mail. A source is skipped when another writer holds its lock,
 during its own 429 backoff (5, 10, 20 … 60 minutes) or when it is under two
 minutes old. A source that runs out of budget keeps its checkpoint
 (`health: time-budget`) and halves its window for the next tick; complete
-windows grow it back. Exit 75 means mail was busy and nothing ran; exit 1
+windows grow it back. Verified chat hits are remembered for three days in
+the `checked` table, so a retried window only reads new hits, and a chat with
+three or more new hits is verified from `ListChatMessages` pages instead of
+one `GetChatMessage` per hit (each amcp Teams call costs 5–20 s). Search
+matches on sent time, so hits slightly outside the window are accepted.
+Exit 75 means mail was busy and nothing ran; exit 1
 means a scanned source failed. A normal tick is one mail page (30 rows) and
-one Teams search plus one read per new chat mention. The Decision Inbox
+one Teams search plus one read per new chat (or per new hit in a quiet chat). The Decision Inbox
 (`inbox_cycle.py`) shares the same watermarks, so its hourly pass reads only
 what the timer has not.

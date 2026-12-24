@@ -297,6 +297,29 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(sorted(calls), ["5", "8"])
         self.assertEqual(self.db.execute("SELECT ref FROM events").fetchall(), [("5",)])
 
+    def test_busy_chat_hits_are_verified_from_one_listing(self):
+        calls = []
+
+        def read(server, tool, args):
+            calls.append(tool)
+            if tool == "SearchTeamMessagesQueryParameters":
+                hits = [dict(message(ref, 100), chatId=CHAT) for ref in ("5", "6", "7")]
+                container = {"hits": [{"resource": row} for row in hits],
+                             "moreResultsAvailable": False, "total": 3}
+                return {"rawResponse": json.dumps({"value": [{"hitsContainers": [container]}]})}
+            self.assertEqual((tool, args), ("ListChatMessages", {"chatId": CHAT, "top": 20}))
+            rows = [message("9", 200), message("7", 100), message("6", 100, tagged=True),
+                    message("5", 100), message("4", -100)]
+            return {"messages": rows, "hasMoreResults": True,
+                    "nextLink": f"https://graph.microsoft.com/v1.0/chats/{CHAT}/messages?x=1"}
+
+        i.scan(self.db, NOW, read, sources=("teams-mentions",))
+        self.assertEqual(self.progress("teams-mentions"), (NOW, "ok"))
+        self.assertEqual(calls, ["SearchTeamMessagesQueryParameters", "ListChatMessages"])
+        self.assertEqual(self.db.execute("SELECT ref FROM events").fetchall(), [("6",)])
+        self.assertEqual({r for r, in self.db.execute("SELECT ref FROM checked")},
+                         {"4", "5", "7", "9"})
+
     def test_sql_abort_between_events_and_checkpoint_rolls_back(self):
         self.db.executescript("""
             CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint ON progress

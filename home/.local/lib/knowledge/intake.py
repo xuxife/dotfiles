@@ -158,6 +158,8 @@ def pages(call, server, tool, args, field):
             url = urlsplit(link)
             if server == "mail":
                 path = rf"(?:me|users/{GUID})/messages"
+            elif "chatId" in args:
+                path = re.escape(f"chats/{args['chatId']}/messages")
             else:
                 endpoint = f"teams/{args['teamId']}/channels/{args['channelId']}/messages"
                 if "messageId" in args:
@@ -170,7 +172,8 @@ def pages(call, server, tool, args, field):
         if not link:
             return
         seen.add(link)
-        args = {k: v for k, v in args.items() if k in ("teamId", "channelId", "messageId")}
+        args = {k: v for k, v in args.items()
+                if k in ("teamId", "channelId", "messageId", "chatId")}
         args["nextLink"] = link
     raise Degraded("page-limit")
 
@@ -305,6 +308,9 @@ def search(call, term, start, end):
     yield from window(start, end).values()
 
 
+CHAT_BATCH = 3
+
+
 def mentions(call, names, start, end, known=frozenset(), plain=None):
     """`known` chat (space, ref) pairs were already verified and are skipped;
     untagged chat hits verified here are appended to `plain`."""
@@ -326,14 +332,34 @@ def mentions(call, names, start, end, known=frozenset(), plain=None):
             channels.setdefault((identifier(identity["teamId"], GUID), space), set()).add(ref)
         else:
             chats.add((space, ref))
+    pending = {}
     for space, ref in sorted(chats - known):
-        row = check(call("teams", "GetChatMessage", {"chatId": space, "messageId": ref}))
-        event = team_event(row, "", space, space, names)
-        require(event[4] == ref and low <= event[5] < high)
-        if event[6]:
-            yield event
-        elif plain is not None:
-            plain.append((space, ref, event[5]))
+        pending.setdefault(space, set()).add(ref)
+    for space, refs in sorted(pending.items()):
+        rows = {}
+        if len(refs) >= CHAT_BATCH:
+            # One listing page verifies many hits in a busy chat; pages run
+            # newest first, so stop once past the oldest hit.
+            for page in pages(call, "teams", "ListChatMessages",
+                              {"chatId": space, "top": 20}, "messages"):
+                for row in page:
+                    event = team_event(row, "", space, space, names)
+                    if event[4] in refs:
+                        rows[event[4]] = row
+                    elif not event[6] and plain is not None:
+                        plain.append((space, event[4], event[5]))
+                if refs <= rows.keys() or any(
+                        timestamp(row["createdDateTime"]) < low for row in page):
+                    break
+        for ref in sorted(refs):
+            row = rows.get(ref) or check(call("teams", "GetChatMessage",
+                                              {"chatId": space, "messageId": ref}))
+            event = team_event(row, "", space, space, names)
+            require(event[4] == ref and low <= event[5] < high)
+            if event[6]:
+                yield event
+            elif plain is not None:
+                plain.append((space, ref, event[5]))
     for (team, space), targets in channels.items():
         for event in channel(call, team, space, names, low, high, targets):
             require(low <= event[5] < high)
