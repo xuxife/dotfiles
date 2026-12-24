@@ -231,21 +231,27 @@ def tool_access(server, name):
         return ""
 
 
-def load_tools():
-    docs = []
+def local_catalog():
+    mod = amcp_module()
     try:
-        catalog = json.loads(CATALOG.read_text())
+        if hasattr(mod, "catalog_entries"):
+            return mod.catalog_entries(CATALOG)
+        return {(e["server"], ""): e for e in json.loads(CATALOG.read_text())}
     except (OSError, ValueError):
-        catalog = []
-    for entry in catalog:
-        doc = Doc(f"tool:{entry['server']}", "tool", entry["name"], short_path(CATALOG),
-                  command=entry["example"], server=entry["server"],
-                  fields=[(entry["server"] + " " + entry["name"], 3), (entry["purpose"], 2)])
-        doc.verified = entry.get("access", "")
-        docs.append(doc)
-    have = {d.server for d in docs}
+        return {}
+
+
+def load_tools(catalog):
+    docs = []
+    for (server, name), entry in catalog.items():
+        ident = f"{server}/{name}" if name else server
+        docs.append(Doc(f"tool:{ident}", "tool", entry["name"], short_path(CATALOG),
+                        command=f"amcp describe {server} {name}" if name else entry["example"],
+                        server=server, verified=entry.get("access", ""),
+                        fields=[(ident + " " + entry["name"], 3), (entry["purpose"], 2)]))
+    have = {d.id for d in docs}
     for server, hint in server_hints().items():
-        if server not in have:
+        if f"tool:{server}" not in have:
             docs.append(Doc(f"tool:{server}", "tool", f"{server} (amcp MCP server)", "amcp",
                             command=f"amcp search --server {server} <words>", server=server,
                             fields=[(server, 3), (hint, 2)]))
@@ -259,6 +265,8 @@ def load_tools():
             if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
                 continue
             name = tool["name"]
+            if (server, name) in catalog:
+                continue
             doc = Doc(f"tool:{server}/{name}", "tool", f"{server}/{name}", f"amcp listing {server}",
                       command=f"amcp describe {server} {name}", server=server,
                       fields=[(server, 2), (name, 3), ((tool.get("description") or "")[:500], 1)])
@@ -374,10 +382,12 @@ _CACHE = {}
 def build_index(include_aks=True):
     key = include_aks
     if key not in _CACHE:
-        docs = load_runbooks() + load_skills() + load_tools() + load_hub()
+        catalog = local_catalog()
+        docs = load_runbooks() + load_skills() + load_tools(catalog) + load_hub()
         if include_aks:
             docs += load_aks_skills()
         _CACHE[key] = Index(docs)
+        _CACHE[key].catalog = catalog
     return _CACHE[key]
 
 
@@ -403,7 +413,7 @@ def match_aliases(query, aliases):
             found = k in low
         else:
             found = f" {' '.join(words(k))} " in qwords
-        if found:
+        if found and not (spec.get("unless") and f" {spec['unless']} " in qwords):
             spec = aliases.get(spec["same_as"], {}) if "same_as" in spec else spec
             hits.append((key, spec))
     return hits
@@ -482,9 +492,14 @@ def route(query, limit=8, sessions=True, exclude_session=None, include_aks=True,
         q_terms = [t for t in terms(FOLLOW_UP.sub(" ", query)) if t not in FILLER]
         if not topics and not q_terms and not any(spec.get("safety") for _, spec in alias_hits):
             return [], [], [], []
-    elif not alias_hits and set(q_terms) <= ACK:
+    elif not alias_hits and set(q_terms) <= ACK and not CJK.search(query):
         return [], [], [], []
     index = build_index(include_aks)
+    mod = amcp_module()
+    target = mod.catalog_target(query, index.catalog) if hasattr(mod, "catalog_target") else None
+    target_id = f"tool:{target[0]}/{target[1]}" if target else None
+    if not topics and not target and not alias_hits and set(q_terms) <= ACK:
+        return [], [], [], []
     qweights = Counter()
     # Rare terms carry the meaning of long prompts; keep the 40 most informative.
     for t in sorted(set(q_terms), key=lambda t: -index.idf(t))[:40]:
@@ -523,6 +538,13 @@ def route(query, limit=8, sessions=True, exclude_session=None, include_aks=True,
             results.append([bonus, doc, -1, True])
             seen.add(doc.id)
     results.sort(key=lambda r: (-r[0], r[1].id))
+    # Prefer the precise route among tools, not over a domain procedure.
+    if target_id:
+        target_doc = next(doc for doc in index.docs if doc.id == target_id)
+        results = [r for r in results if r[1].id != target_id]
+        pos = int(bool(results) and results[0][1].kind != "tool" and results[0][0] >= MIN_SCORE)
+        score = results[pos][0] if pos < len(results) else MIN_SCORE
+        results.insert(pos, [max(score, MIN_SCORE), target_doc, -1, True])
     best = results[0][0] if results else 0
     picked, per_kind = [], Counter()
     if topics:
@@ -543,7 +565,7 @@ def route(query, limit=8, sessions=True, exclude_session=None, include_aks=True,
             # A lone acronym should point at its own heading, not a section hit by expanded terms.
             s_i = next((i for i, s in enumerate(doc.sections)
                         if literal in re.findall(r"[a-z0-9]+", s.heading.lower())), s_i)
-        picked.append(Hit(doc, score, s_i, pinned))
+        picked.append(Hit(doc, score, s_i, pinned, doc.id == target_id))
     sess = session_hits(q_terms, alias_hits, index, exclude_session) if sessions else []
     if note_limit is not None:
         notes = notes[:max(0, note_limit - len(guardrails))]
@@ -551,8 +573,9 @@ def route(query, limit=8, sessions=True, exclude_session=None, include_aks=True,
 
 
 class Hit:
-    def __init__(self, doc, score, section_index, pinned):
+    def __init__(self, doc, score, section_index, pinned, targeted=False):
         self.doc, self.score, self.pinned = doc, score, pinned
+        self.targeted = targeted
         section = doc.sections[section_index] if section_index >= 0 else None
         self.section = section.heading if section else ""
         self.line_number = section.line if section else None
@@ -746,6 +769,7 @@ HOOK_HEADER = ("Knowledge router: read the relevant section before acting. "
 def prompt_lines(hits, notes):
     """Only curated material in the hook. Full search, tools and session references stay on demand."""
     lines = []
+    shown_servers = set()
     for hit in hits:
         doc = hit.doc
         if len(lines) >= 3:
@@ -773,10 +797,13 @@ def prompt_lines(hits, notes):
             lines.append(f"[runbook, {freshness}] § {section} -> {hit.command}")
         elif doc.kind == "skill" and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", doc.title):
             lines.append(f"[skill] {hit.command}")
-        elif doc.kind == "tool" and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", doc.server):
+        elif (doc.kind == "tool" and doc.server not in shown_servers
+              and re.fullmatch(r"[A-Za-z0-9][\w.-]{0,79}", doc.server)):
             hint = f"[tool] amcp search --server {doc.server} <words>"
-            if hint not in lines:
-                lines.append(hint)
+            if hit.targeted and re.fullmatch(r"amcp describe [a-z0-9_-]+ [A-Za-z0-9_-]+", hit.command):
+                hint = f"[tool] {hit.command} [{doc.verified}]"
+            lines.append(hint)
+            shown_servers.add(doc.server)
     return lines + [f"Note: {n}" for n in notes]
 
 

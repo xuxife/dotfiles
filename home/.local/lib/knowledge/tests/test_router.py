@@ -270,6 +270,23 @@ class HookTest(Fixture):
         ctx = self.prompt("帮我看下这次 release 卡在哪个 region 了")
         self.assertIn("amcp search --server ev2", ctx)
 
+    def test_catalog_tasks_render_describe_not_execution_even_on_a_cold_cache(self):
+        self.env.update(KL_AMCP=LIB.parents[1] / "bin" / "amcp",
+                        KL_CATALOG=LIB.parents[1] / "bin" / "amcp-catalog.json")
+        for query, target in [
+            ("asi cli 有升级的渠道吗？", "asi cli-version [read]"),
+            ("发布 ASI 页面", "asi page-sync [write]"),
+            ("执行 ASI 里的 KQL", "kusto kusto_query [read]"),
+            ("IcM 截图", "icm incident-show [read]"),
+            ("Google Tasks", "google-workspace list_tasks [read]"),
+        ]:
+            with self.subTest(query=query):
+                ctx = self.prompt(query)
+                self.assertIn("[tool] amcp describe " + target, ctx)
+                self.assertNotIn("~/.aks/bin/", ctx)
+        self.assertNotIn("ev2-release", self.prompt("发布 ASI 页面"))
+        self.assertIn("PT1M", self.prompt("发布 ASI 页面后检查 EV2 rollout"))
+
     def test_compact_hook_does_not_drop_guardrails_or_emit_session_excerpts(self):
         ctx = self.prompt("用 canvas 汇报 release IcM Teams 的情况")
         for safety in ("PT1M", "never write to IcM", "Never post to Teams"):

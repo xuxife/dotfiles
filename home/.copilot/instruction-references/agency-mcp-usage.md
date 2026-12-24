@@ -1,5 +1,5 @@
 ---
-keywords: [agency watch, finish-pr, pr watcher, gateway, amcp call, elicitation, payload preview]
+keywords: [amcp inventory, amcp describe, ASI, Azure Service Insights, ASI CLI, ASI upgrade, ASI publish, agency watch, finish-pr, pr watcher, gateway, amcp call, elicitation, payload preview]
 last_verified: 2026-12-22
 verified_by: file last edited (baseline 2026-12-22)
 freshness_days: 60
@@ -12,6 +12,8 @@ for how the one-shot caller fits with native Copilot MCP servers.
 
 ```sh
 amcp --help
+amcp inventory                         # local inventory, no server probes
+amcp inventory asi --json              # all known operations in one scope
 amcp search ADO pull requests
 amcp search rollout status --server ev2
 amcp search rollout status --server ev2 --refresh
@@ -25,17 +27,26 @@ amcp datapedia-login                     # one-time browser sign-in for the nati
 amcp ev2-rollout --service-id G --service-group S   # track a Managed SDP rollout incl. rings
 ```
 
-Search ranks tool names and descriptions and prints the next command to run.
+Use `amcp search <task>` then the printed `amcp describe <server> <tool>`
+for **every** route. `inventory` uses Agency help, directly managed servers,
+cached MCP listings and the same `amcp-catalog.json` used by search and the
+offline prompt router. It distinguishes unprobed, stale, cached and recently
+unavailable listings. A catalog-only name is a hint, not a verified schema.
+Installed CLI launchers and deferred native targets do not imply working auth.
+`inventory` covers managed integrations, not every binary on PATH, editor
+action or disabled plugin. Inspect a CLI's own help for its full command tree.
+
 Broad search uses cached listings, the adjacent CLI catalog, and a few likely
-uncached servers inferred from the query. Use `--server` to load a specific
-server, or unscoped `--refresh` to scan all servers (slow, serial, and still
+uncached servers inferred from the query. `--server` scopes both MCP and
+complementary routes. Specific local tasks need no MCP probe. Use `--server
+<server> --refresh` for a fresh listing, or unscoped `--refresh` to scan all servers (slow, serial, and still
 honors the auth negative cache). Listings expire after one day and live in
 `${XDG_CACHE_HOME:-~/.cache}/amcp/tools-v1`. A missing match is not proof that
 an unprobed server lacks the tool. Discovery never runs `tools/call`; a fresh
 scoped listing or description uses the cache without starting the server.
-`gh`, `az`, `kubectl`, and `fx` results are
-shell commands; `Copilot tool_search:` results are native-tool searches, not
-shell commands or `amcp call` targets.
+Only MCP targets use `amcp call`. CLI and recipe descriptions show usage or
+help. `Copilot tool_search:` means load that native schema in the current chat,
+not a shell command. Examples are never executed by discovery.
 
 `describe` shows the parameters and a shell-quoted example for editing. Typed
 flags use kebab-case parameter names and JSON values for booleans, numbers,
@@ -71,16 +82,39 @@ amcp call geneva-actions operation_find '{"query":"..."}'   # needs dSTS sign-in
 amcp call dgrep dgrep_auth_status '{}'                      # needs browser sign-in
 ```
 
+## ASI
+
+Start with `amcp search asi <task>` (e.g. `saved query`, `发布`, `升级`).
 `asi` starts the official ASI stdio server using the AKS Agent Harness launcher
 `~/.aks/bin/asi`. It exposes ASI content search, saved page/query definitions, and
 authoring schemas; it does not forward Kusto execution, ASI writes, or arguments
-after `--`. Use `amcp tools kusto` for Kusto schema and query tools.
+after `--`. Prefer this path over duplicate `asi knowledge search`/`query get`
+commands. Search returns summaries; use the exact result name and service for
+the definition. Review `query.queryText`, parameters, `query.dataSource`,
+time range and row limits before running any KQL through Kusto.
 
 ```sh
-amcp tools asi --full
+export AKS_AGENT_HARNESS_TELEMETRY=0
+amcp describe asi explore_content
 amcp call asi explore_content '{"text":"pod restart","serviceId":"AKS","type":["Query"]}'
-amcp call asi get_content '{"type":"Page","serviceId":"AKS","name":"Managed Cluster"}'
+amcp describe asi get_content
+amcp call asi get_content '{"type":"Query","serviceId":"AKS","name":"<exact result name>"}'
+amcp describe kusto kusto_query
+amcp describe asi query-publish       # CLI help only, not a write
+amcp describe asi cli-version
 ```
+
+`amcp inventory asi` also covers CLI authoring, validation, dry-run compile,
+page sync, saved-version publish and cluster migration. Inspect the installed
+help before use. `query publish` reactivates a saved version, not a file;
+`query execute` is live REST, **not KQL**. Confirm content, service and
+environment (default Production) and get exact approval before any write.
+The harness launcher pins a version; `version list --top 3` checks available
+versions. Standalone `upgrade` (even `--dry-run`) fails its install check here.
+Update via the harness distribution only with approval, not by replacing the
+launcher, enabling plugins or adding a scheduled updater.
+
+## MCP schemas and health
 
 `amcp tools <server>` prints a compact, token-cheap summary — one line per tool
 as `tool_name(req1*, req2*, opt1, opt2): first line of description` (params

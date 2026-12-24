@@ -41,9 +41,11 @@ is the shared record anyone can read. Reading another session with
 `get_session_context` is fine.
 
 For integration tasks, **start tool discovery with `amcp search <words>`**, even
-when a runbook or skill names a familiar tool. Then run `amcp describe <server>
-<tool>` for amcp results, or follow the printed CLI or Copilot tool search target.
-For schema lookups, use these commands rather than reading source or cache files.
+when a runbook or skill names a familiar tool. `amcp inventory [server]` browses
+all managed providers without probing. Run the printed `amcp describe <server>
+<tool>` for **every** kind of result. Only MCP tools use `amcp call`; follow the
+described CLI, recipe or native Copilot tool_search handoff otherwise. Discovery
+is not approval. Inspect schemas this way rather than reading source or caches.
 Domain runbooks still apply.
 
 If routing is unavailable, these runbooks cover the high-risk areas:

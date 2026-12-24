@@ -59,6 +59,10 @@ incident" below; that wiki page is authoritative.
 
 ### 1. General incident investigation — the harness CLIs
 
+Start with `amcp search --server icm <task>`; `amcp inventory icm` covers the
+harness, recipes and known MCP operations. Follow `amcp describe` for usage.
+Read the incident and discussion first; discovery is never approval to write.
+
 The `aks-agent-harness-preview` plugin is disabled on this devbox, so its slash
 commands (`/aks-agent-harness-preview:aks-incident-troubleshoot`,
 `/aks-agent-harness-preview:aks-agent-harness`) no longer exist. The CLIs it
@@ -76,7 +80,7 @@ functional call in a task, since they change often.
 | Search past incidents, Teams, on-call digest too | `~/.aks/bin/context-sync search --in troubleshoot-knowledge '<symptom>'` |
 | AKS Kusto schema and curated query patterns, offline | `~/.aks/bin/aks-harness-kql schema guide` |
 | Run a parameterised `.kql` / ad-hoc KQL | `aks-harness-kql execute <file.kql> -p '_param=value'` (single-quote `-p`) / `aks-harness-kql query --cluster aks --database AKSprod --query '...'` |
-| Curated ASI queries and pages | `~/.aks/bin/asi knowledge search "<symptom>" --service-id AKS --entity-type Query` |
+| Curated ASI queries and pages | `amcp describe asi explore_content` then `amcp describe asi get_content` ([example](agency-mcp-usage.md#asi)) |
 | The KQL behind an ADX dashboard linked from the incident | `~/.aks/bin/aks-harness-adx-dashboard inspect ...` / `query ...` |
 | Historical CCP / underlay pod and node state (kubectl over Kusto) | `~/.aks/bin/aks-harness-ksl get po -n <ns> --start <RFC3339> --duration 1h`, also `describe`, `logs`, `events` |
 | Search, similar incidents, owning team by name, writes | `amcp icm` tools (see §3a); `amcp search --server icm <words>` first |

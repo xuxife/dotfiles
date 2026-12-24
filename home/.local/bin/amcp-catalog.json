@@ -1,6 +1,8 @@
 [
   {
     "server": "gh",
+    "id": "read",
+    "trigger": "github|gh",
     "name": "gh (GitHub)",
     "purpose": "Read GitHub pull requests, PRs, issues, repositories, code and workflow runs.",
     "access": "read",
@@ -8,7 +10,17 @@
     "reference": "~/.dotfiles/home/.copilot/instruction-references/github-accounts.md"
   },
   {
+    "server": "gh", "id": "pr-create", "name": "GitHub create PR",
+    "trigger": "create github pr|github create pr|open github pr|创建 GitHub PR|gh pr create",
+    "intent": "create|open|创建",
+    "purpose": "Open a GitHub pull request. Check the account for the organization and review the branch diff.", "access": "write",
+    "example": "gh pr create --help",
+    "reference": "github-accounts.md"
+  },
+  {
     "server": "az",
+    "id": "inspect",
+    "trigger": "azure cli|az account|azure subscription|Azure 订阅",
     "name": "az (Azure CLI)",
     "purpose": "Inspect the current Azure subscription and account, or Azure resources, ARM and Entra.",
     "access": "read",
@@ -17,6 +29,8 @@
   },
   {
     "server": "kubectl",
+    "id": "inspect",
+    "trigger": "kubectl|kubernetes pods|当前集群",
     "name": "kubectl (Kubernetes)",
     "purpose": "Inspect Kubernetes and AKS contexts, clusters, pods, deployments and logs.",
     "access": "read",
@@ -25,6 +39,8 @@
   },
   {
     "server": "fx",
+    "id": "post-read",
+    "trigger": "twitter|推文|x.com|fx post",
     "name": "fx (X/Twitter post)",
     "purpose": "Read a public X or Twitter post, thread, conversation or profile by URL.",
     "access": "read",
@@ -34,49 +50,342 @@
   {
     "server": "asi",
     "name": "asi (Azure Service Insights)",
-    "purpose": "Find saved ASI dashboards, pages and KQL queries via the AKS harness launcher, wrapped by amcp.",
-    "access": "read",
-    "example": "amcp describe asi explore_content",
-    "reference": "~/.dotfiles/home/.copilot/instruction-references/agency-mcp-usage.md"
+    "id": "explore_content",
+    "kind": "mcp",
+    "intent": "search|read|find|explore|knowledge|搜索|检索|查找|找|已有|现成",
+    "default": "asi|query|queries|saved|page|dashboard|kql|kusto|查询|读|页面",
+    "trigger": "saved kql|asi knowledge search",
+    "purpose": "Search saved ASI KQL queries, pages and dashboards. Fetch the definition with amcp describe asi get_content.",
+    "sample": {"text": "pod restart", "serviceId": "AKS", "type": ["Query"]},
+    "guide": "Next: amcp describe asi get_content for KQL and data source. ASI MCP is read-only; for CLI authoring see amcp describe asi author."
+  },
+  {
+    "server": "asi", "id": "get_content", "kind": "mcp",
+    "name": "ASI get query or page",
+    "intent": "get|fetch|definition|source|提取|获取|读取|原文|源码|拿到",
+    "purpose": "Get saved KQL, cluster and database by name from explore_content. Review before using Kusto.",
+    "sample": {"type": "Query", "serviceId": "AKS", "name": "<exact result name>"},
+    "guide": "After explore_content use type + serviceId + name or type + groupId. Review query.queryText, parameters, time range and query.dataSource; for execution use amcp describe kusto kusto_query, not ASI MCP."
+  },
+  {
+    "server": "asi", "id": "get_schema", "kind": "mcp",
+    "name": "ASI schema", "intent": "schema|结构|模式",
+    "purpose": "Get JSON schemas for ASI pages, queries and widgets.",
+    "guide": "Start with {} to list schemas; use the exact returned type."
+  },
+  {
+    "server": "asi", "id": "author", "launcher": "~/.aks/bin/asi",
+    "name": "ASI author", "intent": "author|create|write|scaffold|edit|modify|update|新建|创建|编写|写|修改|编辑",
+    "purpose": "Author ASI pages/queries as JSON or KCL (local writes). For reads: amcp describe asi explore_content.", "access": "write",
+    "example": "~/.aks/bin/asi query scaffold --help",
+    "guide": "See also page scaffold --help, project init --help and guide list. Review JSON schemas with amcp describe asi get_schema. Validate and compile before publishing.",
+    "reference": "agency-mcp-usage.md#asi"
+  },
+  {
+    "server": "asi", "id": "query-validate", "launcher": "~/.aks/bin/asi",
+    "name": "ASI validate query", "intent": "validate|validation|校验|验证|检查",
+    "purpose": "Validate KQL against schema; page sync --validate for pages.", "access": "read",
+    "example": "~/.aks/bin/asi query validate --help",
+    "guide": "Use --file <JSON-or-KCL> --schema-validation-mode static for static checks. Default getschema can query the cluster. For pages inspect page sync --help; use --validate only, never --publish for validation.",
+    "reference": "agency-mcp-usage.md#asi"
+  },
+  {
+    "server": "asi", "id": "query-compile", "launcher": "~/.aks/bin/asi",
+    "name": "ASI compile query", "intent": "compile|preview|dry run|编译|预览",
+    "purpose": "Compile JSON or KCL query files and preview sync (dry run, not a publish).", "access": "read",
+    "example": "~/.aks/bin/asi query compile --help",
+    "guide": "Use --file <path> or --directory <path>. Supply --service-id if not set in asi.json.",
+    "reference": "agency-mcp-usage.md#asi"
+  },
+  {
+    "server": "asi", "id": "query-publish", "launcher": "~/.aks/bin/asi",
+    "name": "ASI publish query", "intent": "publish|republish|发布|上线",
+    "purpose": "Re-publish a saved ASI query version, not a file. For pages see amcp describe asi page-sync.", "access": "write",
+    "example": "~/.aks/bin/asi query publish --help",
+    "guide": "Inspect query versions --help first. Requires --service-id, --name and --version <saved-version-id>. No query sync in this harness build. Confirm environment (default Production), content and version before any write.",
+    "reference": "agency-mcp-usage.md#asi"
+  },
+  {
+    "server": "asi", "id": "page-sync", "launcher": "~/.aks/bin/asi",
+    "name": "ASI page sync and publish", "intent": "sync|page publish|publish page|publish dashboard|同步|发布页面|发布仪表盘|页面发布",
+    "trigger": "asi page publish|publish asi page|publish asi dashboard|发布 ASI 页面|发布 ASI 仪表盘|ASI 页面发布",
+    "purpose": "Publish an ASI dashboard page from JSON/KCL, or re-publish a saved page version.", "access": "write",
+    "example": "~/.aks/bin/asi page sync --help",
+    "guide": "Use --file <path> with --validate for review. --publish writes immediately. For a saved page version inspect page publish --help. Confirm service, environment (default Production), diff and version first.",
+    "reference": "agency-mcp-usage.md#asi"
+  },
+  {
+    "server": "asi", "id": "migrate-cluster", "launcher": "~/.aks/bin/asi",
+    "name": "ASI migrate cluster", "intent": "migrate|migration|迁移|换集群",
+    "purpose": "Migrate ASI queries between Kusto clusters; preview by default.", "access": "write",
+    "example": "~/.aks/bin/asi query migrate-cluster --help",
+    "guide": "Review --service-id and --file <KCL-or-JSON> source/target. --publish applies the migration; confirm scope and environment first.",
+    "reference": "agency-mcp-usage.md#asi"
+  },
+  {
+    "server": "asi", "id": "cli-version", "launcher": "~/.aks/bin/asi",
+    "name": "ASI CLI version and upgrade", "intent": "version|upgrade|latest|升级|版本|更新",
+    "purpose": "Check CLI versions. Harness launcher is pinned; standalone self-upgrade does not work here.", "access": "read",
+    "example": "~/.aks/bin/asi --version",
+    "guide": "Available versions: ~/.aks/bin/asi version list --top 3. Upgrade help only: ~/.aks/bin/asi upgrade --help. Even upgrade --dry-run fails the standalone-install check here. Ask for explicit approval to update through the owning AKS Agent Harness distribution; don't replace the launcher or enable plugins.",
+    "reference": "agency-mcp-usage.md#asi"
+  },
+  {
+    "server": "asi", "id": "cli-help", "launcher": "~/.aks/bin/asi",
+    "name": "ASI CLI help", "intent": "help|帮助|命令",
+    "purpose": "Browse ASI service, project, component, widget, query-partial, agent, guide, auth, doctor and cache commands.", "access": "read",
+    "example": "~/.aks/bin/asi --help",
+    "guide": "Help only. Inspect <command> --help; changes need approval. Use amcp describe kusto kusto_query for KQL, not query execute (live REST).",
+    "reference": "agency-mcp-usage.md#asi"
+  },
+  {
+    "server": "kusto", "id": "kusto_query", "kind": "mcp", "also": ["asi"],
+    "name": "Execute Kusto query", "intent": "execute|run|执行|运行|跑",
+    "trigger": "run kql|execute kql|跑 KQL|执行 KQL",
+    "purpose": "Run reviewed read-only ad hoc KQL on Azure Data Explorer (ADX), including KQL retrieved from ASI.",
+    "guide": "Use the verified cluster_uri, database and query. Bind parameters and bound time and rows first. ASI MCP retrieves definitions, not results; asi query execute targets live REST, not KQL. For standardized .kql files see amcp describe kusto kql-file."
+  },
+  {
+    "server": "kusto", "id": "kusto_describe_database", "kind": "mcp",
+    "name": "Live Kusto database schema", "intent": "tables|live schema|实时表结构",
+    "purpose": "List live tables, functions and database entities. For static AKS guidance use amcp describe kusto schema-guide.",
+    "guide": "Supply cluster_uri and database. For a specific table inspect amcp describe kusto kusto_describe_database_entity."
+  },
+  {
+    "server": "kusto", "id": "schema-guide", "launcher": "~/.aks/bin/aks-harness-kql",
+    "name": "AKS KQL static schema guide", "intent": "offline|guide|静态|离线|找表|查表",
+    "trigger": "schema guide|aks-harness-kql schema|离线表结构",
+    "default": "schema|aks-harness-kql",
+    "also": ["kql"],
+    "purpose": "Find AKS tables, cluster aliases and query patterns offline, not live schema.", "access": "read",
+    "example": "~/.aks/bin/aks-harness-kql schema guide",
+    "guide": "Map a table or alias with clusters list --filter <term>. For live schema use amcp search --server kusto describe database.",
+    "reference": "kusto-devinfra.md"
+  },
+  {
+    "server": "kusto", "id": "kql-file", "launcher": "~/.aks/bin/aks-harness-kql",
+    "name": "Run parameterized KQL file", "trigger": "aks-harness-kql execute|.kql file|参数化查询|KQL 文件",
+    "intent": "parameterized|parameterised|file|参数化|文件",
+    "purpose": "Inspect, then execute a standardized .kql file with parameters; render ADX citations.", "access": "read",
+    "example": "~/.aks/bin/aks-harness-kql execute --help",
+    "guide": "First inspect <file.kql>. Review cluster, time and read-only query, then use execute <file.kql> -p '_param=value' --limit 30. For ad hoc queries use amcp describe kusto kusto_query.",
+    "reference": "kusto-devinfra.md"
+  },
+  {
+    "server": "kusto", "id": "adx-dashboard", "launcher": "~/.aks/bin/aks-harness-adx-dashboard",
+    "name": "ADX dashboard inspect", "trigger": "adx dashboard|aks-harness-adx-dashboard|ADX 仪表盘",
+    "intent": "dashboard|仪表盘|看板",
+    "purpose": "Inspect dashboard tiles and extract KQL and data sources.", "access": "read",
+    "example": "~/.aks/bin/aks-harness-adx-dashboard inspect --help",
+    "guide": "Use --dashboard-url <url> for inspection. Review the KQL before executing.",
+    "reference": "kusto-devinfra.md"
+  },
+  {
+    "server": "kusto", "id": "ksl", "launcher": "~/.aks/bin/aks-harness-ksl",
+    "name": "Historical underlay pods", "trigger": "aks-harness-ksl|historical pods|历史 Pod|历史节点",
+    "intent": "historical|snapshot|历史|快照",
+    "purpose": "Kusto-backed kubectl snapshots: historical CCP pod and node state, logs and events, not live kubectl.", "access": "read",
+    "example": "~/.aks/bin/aks-harness-ksl get --help",
+    "guide": "Check configured underlay; pass --start <RFC3339> and --duration 1h.",
+    "reference": "icm-investigation.md"
+  },
+  {
+    "server": "icm", "id": "incident-show", "launcher": "~/.aks/bin/aks-harness-icm",
+    "name": "IcM incident show", "intent": "show|read|markdown|screenshot|images|查看|读取|截图|图片",
+    "trigger": "aks-harness-icm incident show|incident screenshot",
+    "default": "aks-harness-icm",
+    "purpose": "Read an incident with discussions inline as Markdown or JSON; optional screenshot download.", "access": "read",
+    "example": "~/.aks/bin/aks-harness-icm incident show --help",
+    "guide": "Read the incident and discussion first: incident show <id>. CLI may omit API entries; use amcp describe icm get_incident_discussion_entries_and_insights for the full discussion. For structured details use amcp describe icm get_incident_details_by_id. Never test a write.",
+    "reference": "icm-investigation.md"
+  },
+  {
+    "server": "icm", "id": "incident-query", "launcher": "~/.aks/bin/aks-harness-icm",
+    "name": "IcM saved query", "intent": "queue|saved query|odata|队列|已保存查询",
+    "trigger": "aks-harness-icm incident query",
+    "purpose": "List an IcM queue using a saved query ID, link or OData filter.", "access": "read",
+    "example": "~/.aks/bin/aks-harness-icm incident query --help",
+    "reference": "icm-investigation.md"
+  },
+  {
+    "server": "icm", "id": "get_incident_discussion_entries_and_insights", "kind": "mcp",
+    "name": "Read IcM discussion", "intent": "read discussion|list discussion|读取讨论|查看讨论",
+    "default": "discussion|讨论",
+    "purpose": "Read discussion entries and insights, including API entries omitted from CLI output.",
+    "guide": "Never write or test writes on a live incident without explicit user approval for the exact target and full text."
+  },
+  {
+    "server": "icm", "id": "resolve_incident", "kind": "mcp",
+    "name": "Resolve IcM incident", "intent": "resolve|结案|解决事故",
+    "purpose": "Resolve an incident. Exact approval required; no test writes.",
+    "guide": "Read the incident, discussion and icm-investigation.md first. For harness preview options only: AKS_AGENT_HARNESS_TELEMETRY=0 ~/.aks/bin/aks-harness-icm incident resolve --help."
+  },
+  {
+    "server": "icm", "id": "reactivate_incident", "kind": "mcp",
+    "name": "Reactivate IcM incident", "intent": "reactivate|重新激活",
+    "purpose": "Reactivate an incident. Exact approval required; no test writes.",
+    "guide": "Read the incident, discussion and icm-investigation.md first. For harness preview options only: AKS_AGENT_HARNESS_TELEMETRY=0 ~/.aks/bin/aks-harness-icm incident reactivate --help."
+  },
+  {
+    "server": "icm", "id": "icm-link", "kind": "recipe",
+    "name": "amcp icm-link", "intent": "link|parent|child|关联|父子",
+    "purpose": "List child incidents or preview a parent/child link. Never test writes on live incidents.", "access": "write",
+    "example": "amcp icm-link add --help",
+    "guide": "Read with amcp icm-link children <parentId>. Read incident and discussion first; show target and complete proposed change for exact approval.",
+    "reference": "icm-investigation.md"
+  },
+  {
+    "server": "context-sync", "id": "tsg", "launcher": "~/.aks/bin/context-sync",
+    "also": ["icm", "kusto"], "trigger": "context-sync|troubleshoot-knowledge|故障排查指南|find tsg|search tsg|查 TSG",
+    "name": "AKS TSG search", "purpose": "Search troubleshooting guides by symptom or find incident history.", "access": "read",
+    "example": "~/.aks/bin/context-sync search --in aks/aks-troubleshooting-guide '<symptom>'",
+    "guide": "Use get <returned-ref> to read. Also search --in troubleshoot-knowledge. Verify advice before use.",
+    "reference": "icm-investigation.md"
+  },
+  {
+    "server": "teams", "id": "teams-context", "launcher": "~/.aks/bin/teams-context",
+    "name": "Teams local export", "intent": "export|sync|导出|同步",
+    "purpose": "Harness sync/export of local Teams conversation collections, not the default live chat or post route.", "access": "write",
+    "example": "~/.aks/bin/teams-context export --help",
+    "guide": "Check approved local data scope first. Use amcp search --server teams messages for live reads. Never post without explicit approval of exact message and destination.",
+    "reference": "teams-channel-triage.md"
+  },
+  {
+    "server": "ado", "id": "ado-bug", "kind": "recipe",
+    "name": "amcp ado-bug", "intent": "bug|缺陷|子任务",
+    "purpose": "Preview creating a child bug under an Azure DevOps work item.", "access": "write",
+    "example": "amcp ado-bug --parent <id> --title '<title>' --dry-run",
+    "guide": "Keep --dry-run for preview. Removing it creates the work item.",
+    "reference": "ado-task-defaults.md"
+  },
+  {
+    "server": "ev2", "id": "ev2-rollout", "kind": "recipe",
+    "name": "amcp ev2-rollout", "intent": "rings|ring|各环|分环",
+    "purpose": "Track Managed SDP rollout status across all child rings.", "access": "read",
+    "example": "amcp ev2-rollout --help",
+    "guide": "Read ev2/get_ev2_best_practices first. Supply --service-id and --service-group; --rollout-id defaults to latest.",
+    "reference": "ev2-release.md"
+  },
+  {
+    "server": "s360-compliance", "id": "s360-untag", "kind": "recipe",
+    "name": "amcp s360-untag", "trigger": "s360 untag|GDPR untag|移除标签",
+    "purpose": "Temporary preview for removing a GDPR manifest tag, not S360 Breeze KPI changes.", "access": "write",
+    "example": "amcp s360-untag --manifest <key> --tag <tag>",
+    "guide": "Read current state and privacy runbook first. Preview only; applying is destructive.",
+    "reference": "privacy-manager-mcp.md"
+  },
+  {
+    "server": "datapedia", "id": "datapedia-login", "kind": "recipe",
+    "name": "amcp datapedia-login", "intent": "login|sign in|登录",
+    "purpose": "Interactive Datapedia DataDoctor sign-in. Opens a browser and saves credentials; human action only.", "access": "write",
+    "example": "User runs amcp datapedia-login interactively (not a health probe).",
+    "reference": "agency-mcp-server-notes.md"
+  },
+  {
+    "server": "agent-notify", "id": "bark", "name": "Bark phone push",
+    "trigger": "agent-notify|phone push|手机推送|手机通知",
+    "purpose": "Phone notifications for required human action or completion only; never from subagents.", "access": "write",
+    "example": "agent-notify --help",
+    "guide": "Follow notification policy. Never send progress/test messages, credentials or duplicate alerts.",
+    "reference": "agent-workflow.md"
+  },
+  {
+    "server": "azureauth", "id": "help", "name": "Azureauth CLI",
+    "trigger": "azureauth", "purpose": "Inspect AAD authentication help for approved API integrations.", "access": "read",
+    "example": "azureauth --help",
+    "guide": "Help only. Never expose tokens. Follow amcp consent guidance and leave interactive consent to the user.",
+    "reference": "interactive-az-login.md"
   },
   {
     "server": "google-workspace",
+    "native": ["get_events", "list_calendars", "query_freebusy"],
+    "trigger": "google calendar|谷歌日历",
     "name": "Google Calendar events",
     "purpose": "Read your Google Calendar schedule, appointments and upcoming meetings.",
     "access": "read",
-    "example": "Copilot tool_search: google-workspace get_events",
     "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
   },
   {
     "server": "google-workspace",
+    "native": ["search_gmail_messages", "get_gmail_message_content", "get_gmail_messages_content_batch", "get_gmail_thread_content", "get_gmail_attachment_content", "list_gmail_filters", "list_gmail_labels"],
+    "trigger": "gmail|谷歌邮箱",
     "name": "Gmail messages",
     "purpose": "Search Gmail messages and threads in your Google Workspace mailbox.",
     "access": "read",
-    "example": "Copilot tool_search: google-workspace search_gmail_messages",
     "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
   },
   {
     "server": "google-workspace",
+    "native": ["search_drive_files", "get_drive_file_content", "get_drive_shareable_link", "list_drive_items"],
+    "trigger": "google drive|谷歌云盘",
     "name": "Google Drive files",
     "purpose": "Search Google Drive for files and folders including Docs, Sheets and Slides.",
     "access": "read",
-    "example": "Copilot tool_search: google-workspace search_drive_files",
     "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
   },
   {
     "server": "google-maps",
+    "native": ["search_places", "resolve_maps_urls", "resolve_names", "search_along_route"],
+    "trigger": "google maps places|谷歌地图",
     "name": "Google Maps places",
     "purpose": "Find public places, addresses and locations with Google Maps.",
     "access": "read",
-    "example": "Copilot tool_search: google-maps search_places",
     "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
   },
   {
     "server": "google-maps",
+    "native": ["compute_routes"],
+    "trigger": "google maps route|路线规划",
     "name": "Google Maps route",
     "purpose": "Look up public directions, distances and travel times between places.",
     "access": "read",
-    "example": "Copilot tool_search: google-maps compute_routes",
     "reference": "~/.dotfiles/home/.copilot/instruction-references/google-workspace-mcp.md"
+  },
+  {
+    "server": "google-maps", "native": ["lookup_weather"], "name": "Google Maps weather",
+    "trigger": "weather|天气", "purpose": "Look up local weather forecasts with attribution.", "access": "read",
+    "reference": "google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace", "native": ["list_tasks", "list_task_lists", "get_task"],
+    "name": "Google Tasks", "trigger": "google tasks|谷歌任务",
+    "purpose": "Read personal task lists, tasks and due dates.", "access": "read",
+    "reference": "google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace", "native": ["search_contacts", "get_contact", "list_contacts", "get_contact_group", "list_contact_groups"],
+    "name": "Google Contacts", "trigger": "google contacts|谷歌联系人",
+    "purpose": "Find personal address book contacts and groups.", "access": "read",
+    "reference": "google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace", "native": ["manage_task", "manage_task_list"],
+    "name": "Google Tasks changes", "trigger": "google tasks|谷歌任务",
+    "purpose": "Create, update or remove personal tasks and task lists.", "access": "write",
+    "reference": "google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace", "native": ["manage_contact", "manage_contact_group"],
+    "name": "Google Contacts changes", "trigger": "google contacts|谷歌联系人",
+    "purpose": "Create, update or remove contacts and groups.", "access": "write",
+    "reference": "google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace", "native": ["manage_event", "manage_calendar", "manage_focus_time"],
+    "name": "Google Calendar changes", "trigger": "google calendar|谷歌日历",
+    "purpose": "Create, update or remove Google Calendar events, calendars and focus time.", "access": "write",
+    "reference": "google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace", "native": ["draft_gmail_message", "send_gmail_message", "manage_gmail_filter", "manage_gmail_label", "modify_gmail_message_labels"],
+    "name": "Gmail changes", "trigger": "gmail|谷歌邮箱",
+    "purpose": "Draft or send Gmail messages, manage filters and labels.", "access": "write",
+    "reference": "google-workspace-mcp.md"
+  },
+  {
+    "server": "google-workspace", "native": ["copy_drive_file", "create_drive_file", "create_drive_folder", "import_to_google_doc", "manage_drive_access", "move_drive_file", "set_drive_file_permissions", "update_drive_file"],
+    "name": "Google Drive changes", "trigger": "google drive|谷歌云盘",
+    "purpose": "Copy, create, move or share Google Drive files. Permission changes need explicit approval.", "access": "write",
+    "reference": "google-workspace-mcp.md"
   }
 ]

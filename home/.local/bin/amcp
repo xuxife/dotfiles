@@ -5,6 +5,7 @@ Tokens come from the azureauth cache (silent). Keeps zero MCP context in chat.
 
 Usage:
   amcp --help
+  amcp inventory [server] [--json]
   amcp find <words> [--json] [--eval | --misses | --corrections | --stale]
   amcp search <words> [--server S] [--refresh]
   amcp describe <server> <tool>
@@ -2231,7 +2232,8 @@ HELP = """Usage: amcp <command>
   find <words> [--json]                         Route a task: runbooks, skills, tools, notes, past sessions
   find --eval | --misses | --stale              Knowledge-loop maintenance (golden eval, zero-hit log, aging)
   find --corrections [--since-hours 36]         Local workflow feedback pointers for review only
-  search <words> [--server S] [--refresh]        Find tools and local integrations
+  inventory [server] [--json]                   Browse providers, cached tools and routes without probing
+  search <words> [--server S] [--refresh]        Find MCP, CLI, recipe and native Copilot tools
   describe <server> <tool>                      Inspect parameters, access and example
   call <server> <tool> '<json>' [-- mcp-args...]  Invoke; JSON defaults to '{}'
   call <server> <tool> --param value ...         Invoke using schema-derived flags
@@ -2243,8 +2245,9 @@ Recipes:
   s360-untag --manifest KEY [--tag T] [--yes]
   ev2-rollout --service-id G --service-group S [--rollout-id R]
 
-Search first, then describe one result. For CLI/native Copilot results, follow
-the printed command or tool_search target instead of calling through amcp.
+Search first, then describe one result (e.g. amcp search asi publish).
+Only MCP tools use call/tools. For CLI, recipe and native Copilot results,
+describe prints usage or a tool_search target; it never executes examples.
 Write calls require user approval. Use --elicit-accept (optionally with
 --elicit-answer '<json>') only for an already-approved write.
 """
@@ -2260,6 +2263,7 @@ SERVER_HINTS = {
     "privacy-review": "Privacy Manager annual privacy questionnaire",
     "s360-compliance": "GDPR S360 compliance manifest tagging",
     "icm": "IcM incidents live-site on-call",
+    "teams": "Microsoft Teams channels chats messages replies",
     "kusto": "KQL Kusto ADX execute queries Azure Data Explorer",
     **{name: spec["desc"] for name, spec in DNX_SERVERS.items()},
 }
@@ -2278,6 +2282,7 @@ ACCESS_OVERRIDES = {
     ("ado", "work"): "read",
     ("gateway", "call_tool"): "write",
     ("geneva-actions", "check_access"): "write",  # login=true starts a sign-in
+    ("icm", "resolve_incident"): "write",  # state transition, not name resolution
     ("watch", "finish_pull_request"): "write",
 }
 READ_VERBS = set("check describe discover download explore find get health list lookup query read "
@@ -2289,13 +2294,14 @@ WRITE_VERBS = set("add approve assign cancel create delete deploy disable dismis
 
 
 def _words(text):
+    text = re.sub(r"(?i)\bicm\b", "icm", text)
     text = re.sub(r"\bPRs?\b", "pull request", text)
     text = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", text)
     text = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text)
     return [word[:-1] if len(word) > 2 and word.endswith("s")
             and not word.endswith(("ss", "is", "us")) and word not in {"aks", "es", "maps"}
             else word
-            for word in re.findall(r"[a-z0-9]+", text.lower())]
+            for word in re.findall(r"[a-z0-9]+|[\u3400-\u9fff]+", text.lower())]
 
 
 def _verb_access(text):
@@ -2424,6 +2430,140 @@ def _available_servers():
     return names
 
 
+def catalog_entries(path=CLI_CATALOG):
+    """One stable describe target per operation, including native tool families."""
+    entries = {}
+    for row in json.loads(path.read_text()):
+        # Older recipe rows use the command itself as the display name.
+        kind = row.get("kind", "recipe" if row["name"].startswith("amcp ") else "cli")
+        default_id = row["name"].split()[1] if kind == "recipe" else row["server"]
+        for name in row.get("native", [row.get("id", default_id)]):
+            entry = dict(row, id=name, kind=kind)
+            if "native" in row:
+                entry.update(kind="native", example=f"Copilot tool_search: {row['server']} {name}")
+            elif kind == "mcp":
+                entry["access"] = tool_access(row["server"], name)
+            ref = row.get("reference", "")
+            if ref and "/" not in ref:
+                entry["reference"] = "~/.dotfiles/home/.copilot/instruction-references/" + ref
+            key = (row["server"], name)
+            entries[key] = {**entry, **entries.get(key, {})}
+    return entries
+
+
+def _phrase(query, alternatives):
+    for term in alternatives.split("|"):
+        if not term:
+            continue
+        left = r"(?<![a-z0-9])" if term[0].isascii() else ""
+        right = r"(?![a-z0-9])" if term[-1].isascii() else ""
+        if re.search(left + re.escape(term) + right, query, re.I):
+            return True
+    return False
+
+
+def catalog_target(query, entries, scope=None):
+    """Only prioritize explicit provider+task or distinctive phrases, also in the offline hook."""
+    best, target = 0, None
+    query = re.sub(r"(?i)\bazure service insights\b", "asi", query)
+    words = set(_words(query))
+    changing = bool(words & (WRITE_VERBS | {"draft", "edit", "share"}))
+    for key, entry in entries.items():
+        server, name = key
+        domains = [server, *entry.get("also", [])]
+        if scope and scope not in domains:
+            continue
+        direct = _phrase(query, entry.get("trigger", ""))
+        qualified = bool(scope) or _phrase(query, "|".join(domains))
+        exact = _phrase(query, name) and ("_" in name or "-" in name or qualified)
+        intent = qualified and _phrase(query, entry.get("intent", ""))
+        fallback = qualified and not changing and _phrase(query, entry.get("default", ""))
+        if entry["kind"] == "recipe" and changing and qualified:
+            intent = intent or _phrase(query, name.removeprefix(server + "-"))
+        if not (direct or exact or intent or fallback):
+            continue
+        score = _rank(query, name + " " + entry["name"], entry["purpose"]) if direct or exact or intent else 1
+        score += 50 * exact + 20 * direct + 10 * qualified + 5 * intent
+        if entry["kind"] == "native":
+            if words.intersection(_words(name)) & (WRITE_VERBS | {"draft", "search", "get", "list"}):
+                score += 30
+            elif entry["access"] == "write":
+                score += 15 if changing else -15
+            if name == entry["native"][0]:
+                score += 5
+        if score > best:
+            best, target = score, key
+    return target
+
+
+def _route_status(entry):
+    if entry["kind"] == "native":
+        return "deferred: verify with Copilot tool_search"
+    if entry["kind"] == "recipe":
+        return "built-in"
+    launcher = entry.get("launcher", entry["server"])
+    return "installed" if shutil.which(os.path.expanduser(launcher)) else "unavailable: missing " + launcher
+
+
+def inventory(argv):
+    parser = argparse.ArgumentParser(prog="amcp inventory", description="Local inventory; no backend probes.")
+    parser.add_argument("server", nargs="?", help="show individual tools and describe commands")
+    parser.add_argument("--json", action="store_true")
+    opts = parser.parse_args(argv)
+    servers = _available_servers()
+    entries = catalog_entries()
+    auth = _load_header_cache()
+    providers = {}
+    for server in sorted(set(servers) | {s for s, _ in entries}):
+        if opts.server and server != opts.server:
+            continue
+        tools = {}
+        provider = providers[server] = {"description": servers.get(server, "")}
+        if server in servers:
+            path = _cache_dir() / f"{server}.json"
+            listing = _cached_listing(path, fresh=False)
+            status = "unprobed"
+            if listing is not None:
+                status = "cached" if time.time() - path.stat().st_mtime < DISCOVERY_TTL else "stale"
+                for tool in listing:
+                    name = tool["name"]
+                    tools[name] = {"kind": "mcp", "access": tool_access(server, name), "status": status,
+                                   "purpose": textwrap.shorten(tool.get("description") or "", 100)}
+            negative = auth.get(server, {})
+            if negative.get("unavailable") and time.time() - negative.get("checked", 0) < UNAVAIL_TTL:
+                status = "unavailable (auth cache); listing " + status
+            provider.update(mcp=status, listed=None if listing is None else len(listing),
+                            probe=f"amcp tools {server}")
+        for (domain, name), entry in entries.items():
+            if server != domain or name in tools:
+                continue
+            kind = entry["kind"]
+            status = "catalog only" if kind == "mcp" else _route_status(entry)
+            tools[name] = {"kind": kind, "access": entry["access"], "status": status, "purpose": entry["purpose"]}
+        provider["tools"] = [
+            dict(info, id=name, describe=shlex.join(["amcp", "describe", server, name]))
+            for name, info in sorted(tools.items())
+        ]
+    if not providers:
+        parser.error("unknown provider; run amcp inventory")
+    if opts.json:
+        print(json.dumps(providers, ensure_ascii=False, indent=2))
+        return
+    print("Listings and installed launchers are not health checks. Browse: amcp inventory <server>")
+    for server, provider in providers.items():
+        summary = []
+        if "mcp" in provider:
+            count = provider["listed"]
+            summary.append(f"MCP {provider['mcp']}" + (f" ({count})" if count is not None else "")
+                           + f" -> {provider['probe']}")
+        summary.extend(sorted({f"{t['kind']} {t['status']}" for t in provider["tools"] if t["kind"] != "mcp"}))
+        hint = textwrap.shorten(provider["description"], 78)
+        print(f"{server}: {'; '.join(summary)}" + (f" — {hint}" if hint else ""))
+        if opts.server:
+            for tool in provider["tools"]:
+                print(f"  [{tool['access']}] {tool['kind']} ({tool['status']}) {tool['purpose']} -> {tool['describe']}")
+
+
 def _rank(query, name, description, context=""):
     terms = set(_words(query)) - {"a", "an", "and", "for", "in", "me", "my", "on", "the", "to", "tool", "amcp"}
     name_words = set(_words(name))
@@ -2449,11 +2589,11 @@ def search_tools(argv):
     scope = opts.server
     if scope and not SERVER_NAME.fullmatch(scope):
         parser.error("invalid --server name")
-    catalog = json.loads(CLI_CATALOG.read_text())
-    local = [entry for entry in catalog if not scope or scope == entry["server"]]
+    local = {key: entry for key, entry in catalog_entries().items()
+             if not scope or scope == key[0] or scope in entry.get("also", [])}
+    target = catalog_target(query, local, scope)
     listings = {}
     if scope:
-        # ASI has a local catalog entry and is also discoverable via amcp.
         targets = {scope} if not local or scope in SERVER_HINTS else set()
     else:
         servers = _available_servers()
@@ -2467,12 +2607,17 @@ def search_tools(argv):
             # likely servers instead of attaching to every backend.
             hint_query = " ".join(set(_words(query)) - READ_VERBS - {"status", "latest", "use"})
             candidates = sorted(servers, key=lambda s: -_rank(hint_query, s, servers[s]))
-            local_score = max((_rank(query, entry["name"], entry["purpose"]) for entry in local), default=0)
+            local_score = max((_rank(query, entry["name"], entry["purpose"]) for entry in local.values()), default=0)
             targets = {
                 server for server in candidates[:3] if server not in listings
                 and _rank(hint_query, server, servers[server]) > 0
                 and _rank(query, server, servers[server]) >= local_score
             }
+    if target and not opts.refresh and local[target]["kind"] != "mcp":
+        # An explicit CLI/recipe task does not depend on a live MCP server.
+        targets.clear()
+        if scope and (tools := _cached_listing(_cache_dir() / f"{scope}.json")) is not None:
+            listings[scope] = tools
     failed = []
     for server in sorted(targets):
         try:
@@ -2483,26 +2628,32 @@ def search_tools(argv):
     hits = {}
     read_intent = bool(set(_words(query)) & READ_VERBS)
 
-    def add(name, description, access, command, context="", reference=""):
-        score = _rank(query, name, description, context)
+    def add(key, description, access, entry=None):
+        server, tool = key
+        name = f"{server}/{tool}"
+        command = shlex.join(["amcp", "describe", server, tool])
+        score = _rank(query, name + (" " + entry["name"] if entry else ""), description)
+        if key == target:
+            score += 40
         if score:
             if read_intent and access == "read":
                 score += 4
             purpose = textwrap.shorten(" ".join(description.split()), 125)
-            line = f"[{access}] {name}: {purpose} -> {command}"
-            if reference:
-                line += f" (reference: {reference})"
+            kind = entry["kind"] if entry else "mcp"
+            line = f"[{access}] {name} ({kind}): {purpose} -> {command}"
+            if kind == "native":
+                line += f" ({entry['example']})"
+            elif kind == "cli" and (status := _route_status(entry)).startswith("unavailable"):
+                line += f" ({status})"
             if command not in hits or score > hits[command][0]:
                 hits[command] = (score, line)
 
-    for entry in local:
-        add(entry["name"], entry["purpose"], entry["access"], entry["example"],
-            reference=entry["reference"])
+    for key, entry in local.items():
+        add(key, entry["purpose"], entry["access"], entry)
     for server, tools in listings.items():
         for tool in tools:
             name, description = tool["name"], tool.get("description") or ""
-            add(f"{server}/{name}", description, tool_access(server, name),
-                shlex.join(["amcp", "describe", server, name]))
+            add((server, name), description, tool_access(server, name))
     if not hits:
         print("amcp: no matches; try another term or scope with --server, or use --refresh "
               "to scan all servers serially.", file=sys.stderr)
@@ -2513,6 +2664,8 @@ def search_tools(argv):
     for score, line in ranked[:12]:
         if score >= 0.35 * ranked[0][0]:
             print(line)
+    if target:
+        print(f"More routes: amcp inventory {target[0]}")
     return int(bool(scope and failed))
 
 
@@ -2565,6 +2718,24 @@ def describe_tool(argv):
     parser.add_argument("tool")
     opts = parser.parse_args(argv)
     server, name = opts.server, opts.tool
+    entries = catalog_entries()
+    entry = entries.get((server, name))
+    if not entry and server not in SERVER_HINTS and any(s == server for s, _ in entries):
+        raise ValueError(f"unknown route {name!r}; run amcp inventory {server}")
+    if entry and entry["kind"] != "mcp":
+        print(f"{server}/{name} [{entry['access']}] ({entry['kind']}; {_route_status(entry)})")
+        print(entry["purpose"])
+        if entry.get("launcher", "").startswith("~/.aks/"):
+            print("Before use: export AKS_AGENT_HARNESS_TELEMETRY=0; inspect --help first.")
+        print("Usage (not an amcp call):", entry["example"])
+        if entry["kind"] == "native":
+            print("Use the returned native schema in this chat, not a shell command.")
+        if entry.get("guide"):
+            print(entry["guide"])
+        if entry["access"] == "write":
+            print("Requires user approval for the exact write. Discovery is not approval.")
+        print("Reference:", entry["reference"])
+        return
     tool = _get_tool(server, name)
     schema = tool.get("inputSchema") or {}
     props = schema.get("properties") or {}
@@ -2572,6 +2743,10 @@ def describe_tool(argv):
     print(f"{server}/{name} [{tool_access(server, name)}]")
     if tool.get("description"):
         print(tool["description"].strip())
+    if entry:
+        print(entry["guide"])
+    if server in ("icm", "teams") and tool_access(server, name) == "write":
+        print("Never probe a write. Show target and complete change for explicit user approval first.")
     print("\nParameters:")
     if not props:
         print("  (none declared)")
@@ -2580,6 +2755,8 @@ def describe_tool(argv):
         detail = " ".join((spec.get("description") or "").split())
         print(f"  {key} ({_type_label(spec)}, {qualifier})" + (f": {detail}" if detail else ""))
     example = {key: _example_value(key, spec) for key, spec in props.items() if key in required}
+    if entry:
+        example.update(entry.get("sample", {}))
     extra = _discovery_extra(server)
     cmd = ["amcp", "call", server, name, json.dumps(example, ensure_ascii=False)]
     print("\nExample (edit values before running):")
@@ -2639,9 +2816,10 @@ def main():
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib" / "knowledge"))
         import router
         sys.exit(router.main(a[1:]))
-    if a[0] in ("search", "describe"):
+    discovery = {"search": search_tools, "describe": describe_tool, "inventory": inventory}
+    if a[0] in discovery:
         try:
-            result = search_tools(a[1:]) if a[0] == "search" else describe_tool(a[1:])
+            result = discovery[a[0]](a[1:])
         except (OSError, ValueError) as error:
             print(f"amcp: {error}", file=sys.stderr)
             sys.exit(1)

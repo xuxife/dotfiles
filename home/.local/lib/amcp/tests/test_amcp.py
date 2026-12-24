@@ -138,6 +138,90 @@ class DiscoveryTests(unittest.TestCase):
                 amcp.discover_tools("ado", refresh=True)
             self.assertEqual(dispatch.call_count, 3)
 
+    def test_inventory_is_local_and_distinguishes_listing_states_from_routes(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(amcp.os.environ, {"XDG_CACHE_HOME": directory}),
+            mock.patch.object(amcp, "_available_servers", return_value={
+                "asi": "ASI", "old": "Old", "cold": "Cold", "blocked": "Blocked",
+            }),
+            mock.patch.object(amcp, "_load_header_cache", return_value={
+                "blocked": {"unavailable": True, "checked": amcp.time.time()},
+            }),
+            mock.patch.object(amcp, "dispatch_tool") as dispatch,
+            mock.patch.object(amcp.shutil, "which", return_value=None),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            cache = amcp._cache_dir()
+            cache.mkdir(parents=True)
+            (cache / "asi.json").write_text('[{"name":"get_content"}]')
+            (cache / "old.json").write_text('[{"name":"search_legacy"}]')
+            amcp.os.utime(cache / "old.json", (1, 1))
+            amcp.inventory(["--json"])
+        dispatch.assert_not_called()
+        providers = json.loads(output.getvalue())
+        self.assertEqual(providers["cold"]["mcp"], "unprobed")
+        self.assertIsNone(providers["cold"]["listed"])
+        self.assertIn("unavailable", providers["blocked"]["mcp"])
+        self.assertEqual(providers["old"]["mcp"], "stale")
+        tools = providers["asi"]["tools"]
+        self.assertEqual([t["status"] for t in tools if t["id"] == "get_content"], ["cached"])
+        self.assertIn("unavailable", next(t["status"] for t in tools if t["id"] == "query-publish"))
+        self.assertIn("deferred", providers["google-workspace"]["tools"][0]["status"])
+
+    def test_task_search_and_describe_do_not_invoke_cli_recipe_or_native_target(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.dict(amcp.os.environ, {"XDG_CACHE_HOME": directory}),
+            mock.patch.object(amcp, "_available_servers", return_value=amcp.SERVER_HINTS),
+            mock.patch.object(amcp, "dispatch_tool") as dispatch,
+            mock.patch.object(amcp.subprocess, "run") as run,
+        ):
+            for query, server, name, usage in (
+                ("asi 发布查询", "asi", "query-publish", "asi query publish --help"),
+                ("--server asi page publish", "asi", "page-sync", "asi page sync --help"),
+                ("ASI CLI 怎么升级", "asi", "cli-version", "standalone"),
+                ("--server icm 截图", "icm", "incident-show", "incident show --help"),
+                ("Kusto schema guide", "kusto", "schema-guide", "aks-harness-kql schema guide"),
+                ("ado child bug", "ado", "ado-bug", "--dry-run"),
+                ("天气", "google-maps", "lookup_weather", "Copilot tool_search: google-maps lookup_weather"),
+                ("draft an email in Gmail", "google-workspace", "draft_gmail_message", "Copilot tool_search:"),
+            ):
+                with self.subTest(query=query), contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(amcp.search_tools(query.split()), 0)
+                    self.assertIn(f"amcp describe {server} {name}", output.getvalue().splitlines()[0])
+                    amcp.describe_tool([server, name])
+                    self.assertIn(usage, output.getvalue())
+            dispatch.assert_not_called()
+            run.assert_not_called()
+
+    def test_saved_query_discovery_merges_schema_and_hands_execution_to_kusto(self):
+        with (
+            mock.patch.object(amcp, "discover_tools", return_value=[
+                {"name": "get_content", "inputSchema": {"required": ["type"]}},
+                {"name": "explore_content"},
+            ]),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            amcp.search_tools(["--server", "asi", "get", "query"])
+            self.assertEqual(output.getvalue().count("-> amcp describe asi get_content"), 1)
+            amcp.describe_tool(["asi", "get_content"])
+            rendered = output.getvalue()
+            self.assertIn("amcp describe kusto kusto_query", rendered)
+            self.assertIn("name", json.loads(amcp.shlex.split(rendered.splitlines()[-1])[4]))
+            with contextlib.redirect_stdout(io.StringIO()) as execution:
+                amcp.search_tools(["--server", "asi", "执行", "KQL"])
+                self.assertIn("amcp describe kusto kusto_query", execution.getvalue().splitlines()[0])
+
+    def test_resolving_an_incident_is_not_a_read_only_name_lookup(self):
+        with (
+            mock.patch.object(amcp, "discover_tools", return_value=[{"name": "resolve_incident"}]),
+            contextlib.redirect_stdout(io.StringIO()) as output,
+        ):
+            amcp.describe_tool(["icm", "resolve_incident"])
+        self.assertIn("icm/resolve_incident [write]", output.getvalue())
+        self.assertIn("explicit user approval", output.getvalue())
+
     def test_search_prefers_native_calendar_and_does_not_probe_microsoft_calendar(self):
         with (
             tempfile.TemporaryDirectory() as directory,

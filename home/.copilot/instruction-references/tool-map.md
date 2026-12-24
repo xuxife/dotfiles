@@ -7,17 +7,19 @@ sources: [hub session fdd8b037 tool-health-2026-12-23 (58 integrations probed)]
 
 # Tool map by scenario
 
-Start here when you know the job but not the tool. Each row names the tools
-that work on this devbox (probed 2026-12-23) and the runbook that holds the
-procedure. Discover exact tool names with `amcp tools <server>` or
-`amcp describe <server> <tool>`; never guess. Corp-login web pages (Teams,
+Start with `amcp search <task>` and follow `amcp describe <server> <tool>`.
+Browse `amcp inventory [server]` for MCP, CLI, recipe and native routes; the
+table below is a scenario guide, not a live health check. `amcp <server>` in
+the table means a search scope (`amcp search --server <server> <task>`),
+not a literal command. Corp-login web pages (Teams,
 Power BI, ADO UI) cannot be opened in the VS Code browser; use amcp or CLIs.
 
 | Scenario | Use | Runbook |
 | --- | --- | --- |
 | Release, EV2, Managed SDP, rollback | `amcp ev2`, `amcp safefly`, `amcp change-ledger` (VPN), `amcp ado` (pipelines/builds), recipe `amcp ev2-rollout` | `ev2-release.md`, `managed-sdp-wait-durations.md`, `ccoa-change-freeze.md` |
 | IcM, on-call, CRI, live-site | `amcp icm`, `amcp smart-dri`, `amcp kusto`, recipe `amcp icm-link`; `az` and `kubectl` for read-only checks | `icm-investigation.md` (queues, harness CLIs `~/.aks/bin/aks-harness-icm`, `context-sync` TSGs), `incident-hypothesis-discipline.md`, `azure-internals.md` |
-| Kusto / KQL | `amcp kusto` (query, schema); find tables with `~/.aks/bin/aks-harness-kql schema guide`, saved ASI queries, `amcp bluebird` code search, datapedia | `kusto-devinfra.md`, `kusto-queries.md` (verified templates) |
+| ASI / Azure Service Insights | `amcp inventory asi`: search saved definitions and fetch KQL via MCP; authoring, publishing and pinned CLI version checks via CLI help | `agency-mcp-usage.md#asi` |
+| Kusto / KQL | `amcp kusto` (execution, live schema); `amcp describe kusto schema-guide` (offline), saved ASI queries, `amcp bluebird` code search, datapedia | `kusto-devinfra.md`, `kusto-queries.md` (verified templates) |
 | ADO work items, PRs, pipelines | `amcp ado` (`-- --org msazure`), `amcp watch` / `finish-pr`, `amcp bluebird` (code/wiki search), `azureauth` for raw REST, recipe `amcp ado-bug` | `ado-pr-lifecycle.md`, `ado-task-defaults.md`, `agency-mcp-usage.md`, `1es-pipeline-governance.md` (MerlinBot disable, approval/permit = human action) |
 | E2E, standalone, underlay | `amcp ado` (builds/logs), `amcp kusto` (akse2e), `kubectl --context msfteastus` | `e2e-investigation.md` (incl. flaky tests, e2e-flake-steward), `standalone-lifecycle.md`, `kubectl-contexts-*.md` |
 | Teams, mail, calendar, docs | `amcp teams`, `amcp mail`, `amcp calendar`, `amcp m365-copilot`, `amcp sharepoint` / `onedrive` / `word`, `amcp graph`, `amcp m365-user` | `teams-channel-triage.md`, `teams-helpdesk.md` |

@@ -23,7 +23,7 @@ question.
 
 1. Start with `kusto-queries.md`, which has the common DevInfra questions with
    their cluster, database and a template.
-2. Run `aks-harness-kql schema guide` for the static AKS guide. It covers the
+2. `amcp describe kusto schema-guide` points to the static AKS guide. It covers the
    AKSprod, AKSccplogs, AKSinfra, AKSmetrics and AKSCCPMetrics tables, with
    column traps and query patterns. `aks-harness-kql clusters list --filter <x>`
    maps an alias or table name to its cluster and database.
@@ -31,10 +31,10 @@ question.
    `.show functions | project Name, Parameters, Folder` and `T | getschema`.
    Saved functions often already answer the question, for example the akse2e
    `e2e-common-v3` and `xxf` folders.
-4. Search the ASI saved queries with
-   `~/.aks/bin/asi knowledge search "<words>" --service-id AKS --entity-type Query`,
-   then fetch the KQL with `asi query get --service-id AKS --name "<name>"`.
-   `amcp search asi` is the amcp route to the same queries.
+4. Search saved ASI queries with `amcp search asi saved query` →
+   `amcp describe asi explore_content` → `amcp describe asi get_content`.
+   Review KQL, parameters and data source, then use `amcp describe kusto
+   kusto_query` for execution. See [examples](agency-mcp-usage.md#asi).
 5. For TSGs that name tables, run
    `~/.aks/bin/context-sync search --in aks/aks-troubleshooting-guide '<symptom>'`
    (or use `--in troubleshoot-knowledge`).

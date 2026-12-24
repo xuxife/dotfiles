@@ -23,10 +23,12 @@
    "note": "Release/rollout: EV2 via `amcp search ev2 <words>`; call ev2/get_ev2_best_practices before other EV2 tools; never pass a Managed SDP wait_* below PT1M."
   },
   "发布": {
-   "same_as": "release"
+   "same_as": "release",
+   "unless": "asi"
   },
   "上线": {
-   "same_as": "release"
+   "same_as": "release",
+   "unless": "asi"
   },
   "rollout": {
    "same_as": "release"
@@ -166,7 +168,9 @@
    "same_as": "kusto"
   },
   "asi": {
-   "same_as": "kusto"
+   "terms": ["azure service insights"],
+   "pin": ["runbook:agency-mcp-usage", "tool:asi"],
+   "note": "ASI: `amcp inventory asi` covers read-only MCP and complementary CLI tasks. For KQL execution use `amcp describe kusto kusto_query`."
   },
   "teams": {
    "safety": true,
@@ -728,7 +732,7 @@
    "pin": [
     "runbook:kusto-devinfra"
    ],
-   "note": "Find tables: ~/.aks/bin/aks-harness-kql schema guide, asi knowledge search, datapedia (needs amcp datapedia-login)."
+   "note": "Find tables: `amcp describe kusto schema-guide`, `amcp describe asi explore_content`, datapedia (needs amcp datapedia-login)."
   },
   "datapedia": {
    "same_as": "kusto discovery"

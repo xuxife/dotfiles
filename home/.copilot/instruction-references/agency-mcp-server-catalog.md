@@ -7,7 +7,10 @@ freshness_days: 120
 
 # Reference: Agency MCP server catalog
 
-Available agency MCP servers (run `agency mcp --help` for the authoritative list).
+For the current list use `amcp inventory` (Agency commands plus directly managed
+servers, CLI, recipes and native targets). `amcp inventory <server>` lists known
+operations; `amcp tools <server>` probes an MCP listing. The historical snapshot
+below predates the addition of ASI; see [ASI](agency-mcp-usage.md#asi).
 **2026-11-30 audit, Agency 2026.11.26.4: 39 Agency servers + 8 native amcp servers
 (same 47 entry points as 2026-10-28; nothing added or removed). 46 list tools,
 1237 tools total.** The table counts below are current discovery counts, not a
