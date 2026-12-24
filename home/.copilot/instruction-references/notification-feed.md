@@ -68,7 +68,8 @@ windows grow it back. Verified chat hits are remembered for three days in
 the `checked` table, so a retried window only reads new hits, and a chat with
 three or more new hits is verified from `ListChatMessages` pages instead of
 one `GetChatMessage` per hit (each amcp Teams call costs 5–20 s). Search
-matches on sent time, so hits slightly outside the window are accepted.
+matches on sent time, so hits slightly outside the window are accepted. Windows re-read the last 15 minutes only after a
+near-real-time pass; an already settled backlog advances by whole windows.
 Exit 75 means mail was busy and nothing ran; exit 1
 means a scanned source failed. A normal tick is one mail page (30 rows) and
 one Teams search plus one read per new chat (or per new hit in a quiet chat). The Decision Inbox
