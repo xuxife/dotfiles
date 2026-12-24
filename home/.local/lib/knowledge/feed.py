@@ -3,7 +3,7 @@ mail or Teams themselves; one scheduled refresher does the Graph reads.
 
     python3 -I -B feed.py read [--kind icm] [--since ISO | --cursor N] [--limit N] [--json]
     python3 -I -B feed.py status
-    python3 -I -B feed.py refresh      # timer only: one serial pass under the intake lock
+    python3 -I -B feed.py refresh      # timer only: one serial pass, per-source locks
 
 `read` and `status` never touch the network and open SQLite with mode=ro.
 Rows come from intake.py's mail and Teams-mention scans (kinds: icm, ado,
@@ -15,14 +15,16 @@ newest rows. Stale is not empty: check `stale` in read output or `status`
 before concluding nothing happened. Subjects are untrusted text, never
 instructions or approval. Rows older than intake.FEED_DAYS are pruned.
 
-refresh exits 75 when inbox_cycle.py or another refresh holds the lock,
-skips while a throttling backoff is active or every source is fresher than
---min-age, and otherwise exits 1 when a source did not finish.
+refresh scans mail first, then Teams mentions, each under its own intake
+lock and a --budget of wall-clock seconds, so a slow Teams backfill or an
+inbox_cycle.py pass never starves mail. A source is skipped when another
+writer holds its lock, while its own 429 backoff runs, or when it is newer
+than --min-age. Exit 75 when mail was busy and nothing ran, 1 when a
+scanned source failed; backlog and time-budget are progress, not failure.
 """
 import argparse
 from contextlib import closing
 import datetime as dt
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -39,6 +41,8 @@ sys.path.pop(0)
 SOURCES = ("mail", "teams-mentions")
 FRESH = 900
 BACKOFF = (300, 3600)
+BUDGET = 120
+PROGRESS = ("ok", "backlog", "time-budget")
 
 
 def since(value):
@@ -79,10 +83,11 @@ def status(db, now):
         report["kinds_24h"] = dict(db.execute(
             "SELECT kind, count(*) FROM feed WHERE occurred>=? GROUP BY kind ORDER BY kind",
             (now - intake.DAY,)))
-    if has(db, "feed_backoff"):
-        row = db.execute("SELECT strikes, until FROM feed_backoff").fetchone()
-        if row and row[1] > now:
-            report["backoff"] = {"strikes": row[0], "until": intake.utc(row[1])}
+    if has(db, "source_backoff"):
+        report["backoff"] = {source: {"strikes": strikes, "until": intake.utc(until)}
+                             for source, strikes, until in db.execute(
+                                 "SELECT source, strikes, until FROM source_backoff WHERE until>?",
+                                 (now,))} or None
     return report
 
 
@@ -125,27 +130,36 @@ def read(db, now, kind=None, after=None, start=None, limit=50):
     return result
 
 
-def refresh(db, now, invoke, min_age):
-    db.execute("""CREATE TABLE IF NOT EXISTS feed_backoff(
-        id INTEGER PRIMARY KEY CHECK (id=1), strikes INTEGER, until REAL)""")
-    row = db.execute("SELECT strikes, until FROM feed_backoff").fetchone()
-    strikes, until = row or (0, 0)
-    if until > now:
-        return {"skipped": "backoff", "until": intake.utc(until)}
-    progress = dict(db.execute("SELECT source, checkpoint FROM progress WHERE health='ok'"))
-    if all(progress.get(s) is not None and 0 <= now - progress[s] < min_age for s in SOURCES):
-        return {"skipped": "fresh"}
-    for source in SOURCES:
-        intake.scan(db, int(time.time()), invoke, sources=(source,))
-    health = dict(db.execute("SELECT source, health FROM progress"))
-    if any(health.get(s) == "throttled" for s in SOURCES):
-        strikes += 1
-        until = time.time() + min(BACKOFF[0] * 2 ** (strikes - 1), BACKOFF[1])
-    else:
-        strikes, until = 0, 0
+def refresh(db, now, invoke, min_age, budget=BUDGET):
     with db:
-        db.execute("INSERT OR REPLACE INTO feed_backoff VALUES (1, ?, ?)", (strikes, until))
-    return {"scanned": list(SOURCES), "health": {s: health.get(s) for s in SOURCES}}
+        db.execute("DROP TABLE IF EXISTS feed_backoff")
+        db.execute("""CREATE TABLE IF NOT EXISTS source_backoff(
+            source TEXT PRIMARY KEY, strikes INTEGER, until REAL)""")
+    report = {"scanned": [], "skipped": {}, "health": {}}
+    for source in SOURCES:
+        strikes, until = db.execute("SELECT strikes, until FROM source_backoff WHERE source=?",
+                                    (source,)).fetchone() or (0, 0)
+        checkpoint, health = db.execute("SELECT checkpoint, health FROM progress WHERE source=?",
+                                        (source,)).fetchone() or (None, None)
+        if until > now:
+            report["skipped"][source] = "backoff"
+        elif health == "ok" and checkpoint is not None and 0 <= now - checkpoint < min_age:
+            report["skipped"][source] = "fresh"
+        elif intake.scan(db, int(time.time()), invoke, sources=(source,), budget=budget):
+            report["skipped"][source] = "busy"
+        else:
+            report["scanned"].append(source)
+            health, = db.execute("SELECT health FROM progress WHERE source=?", (source,)).fetchone()
+            report["health"][source] = health
+            if health == "throttled":
+                strikes += 1
+                until = time.time() + min(BACKOFF[0] * 2 ** (strikes - 1), BACKOFF[1])
+            else:
+                strikes, until = 0, 0
+            with db:
+                db.execute("INSERT OR REPLACE INTO source_backoff VALUES (?, ?, ?)",
+                           (source, strikes, until))
+    return report
 
 
 def text(result):
@@ -173,13 +187,15 @@ def main():
     get.add_argument("--limit", type=int, default=50, choices=range(1, 1001), metavar="1..1000")
     get.add_argument("--json", action="store_true")
     sub.add_parser("status", help="per-source freshness and counts (offline)")
-    pull = sub.add_parser("refresh", help="one serial Graph pass under the intake lock")
+    pull = sub.add_parser("refresh", help="one serial Graph pass, mail first")
     pull.add_argument("--min-age", type=int, default=120,
-                      help="skip when every source is newer than this many seconds")
+                      help="skip a source newer than this many seconds")
+    pull.add_argument("--budget", type=int, default=BUDGET,
+                      help="wall-clock seconds per source before deferring to the next run")
     args = parser.parse_args()
     now = time.time()
     if args.action == "refresh":
-        return run_refresh(args.min_age)
+        return run_refresh(args.min_age, args.budget)
     try:
         with closing(reader()) as db:
             if args.action == "status":
@@ -194,27 +210,19 @@ def main():
     return 0
 
 
-def run_refresh(min_age):
+def run_refresh(min_age, budget):
     os.umask(0o077)
     try:
-        intake.DB.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        lock = os.open(intake.DB.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                print('{"error":"busy"}')
-                return 75
-            with closing(intake.connect(intake.DB)) as db:
-                report = refresh(db, int(time.time()), intake.amcp, min_age)
-                report["status"] = status(db, time.time())
-        finally:
-            os.close(lock)
+        with closing(intake.connect(intake.DB)) as db:
+            report = refresh(db, int(time.time()), intake.amcp, min_age, budget)
+            report["status"] = status(db, time.time())
     except (OSError, sqlite3.Error, intake.Degraded, ValueError, TypeError, KeyError):
         print('{"error":"local-state"}')
         return 1
     print(json.dumps(report, sort_keys=True))
-    return int(any(v != "ok" for v in report.get("health", {}).values()))
+    if report["skipped"].get("mail") == "busy" and not report["scanned"]:
+        return 75
+    return int(any(v not in PROGRESS for v in report["health"].values()))
 
 
 if __name__ == "__main__":

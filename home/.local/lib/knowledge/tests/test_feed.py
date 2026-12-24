@@ -1,8 +1,11 @@
 """Notification parsers and feed cursor semantics; offline, synthetic data."""
+import json
 from pathlib import Path
+import shutil
 import sys
 import unittest
 from unittest.mock import patch
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import feed
@@ -12,6 +15,10 @@ sys.path.pop(0)
 
 
 NOW = 1800000000
+REGISTRY = '{"me": {"displayNames": ["Reader"]}}'
+EMPTY_MAIL = {"hasMoreResults": False, "nextLink": None, "rawResponse": '{"value": []}'}
+NO_HITS = {"rawResponse": json.dumps(
+    {"value": [{"hitsContainers": [{"moreResultsAvailable": False, "total": 0}]}]})}
 
 
 class ClassifyTest(unittest.TestCase):
@@ -101,19 +108,57 @@ class CursorTest(unittest.TestCase):
         with self.db:
             self.db.execute("INSERT INTO progress VALUES ('teams-mentions', 0, ?, 'ok')", (NOW,))
         calls = []
-        self.assertEqual(feed.refresh(self.db, NOW + 10, calls.append, 120), {"skipped": "fresh"})
+        self.assertEqual(feed.refresh(self.db, NOW + 10, calls.append, 120)["skipped"],
+                         {"mail": "fresh", "teams-mentions": "fresh"})
 
         def throttled(*args):
             raise intake.Degraded("throttled")
 
-        registry = '{"me": {"displayNames": ["Reader"]}}'
+        registry = REGISTRY
         with patch.object(intake.time, "sleep"), patch.object(intake.time, "time", return_value=NOW + 200), \
                 patch.object(intake, "REGISTRY") as path:
             path.read_text.return_value = registry
             report = feed.refresh(self.db, NOW + 200, throttled, 120)
         self.assertEqual(report["health"], {"mail": "throttled", "teams-mentions": "throttled"})
-        self.assertEqual(feed.refresh(self.db, NOW + 300, calls.append, 120)["skipped"], "backoff")
+        self.assertEqual(feed.refresh(self.db, NOW + 300, calls.append, 120)["skipped"],
+                         {"mail": "backoff", "teams-mentions": "backoff"})
         self.assertFalse(calls)
+
+
+class IsolationTest(unittest.TestCase):
+    def setUp(self):
+        folder = Path(__file__).parent / ("feed-" + uuid.uuid4().hex)
+        self.addCleanup(shutil.rmtree, folder)
+        self.db = intake.connect(folder / "store")
+        self.addCleanup(self.db.close)
+        registry = patch.object(intake, "REGISTRY")
+        registry.start().read_text.return_value = REGISTRY
+        self.addCleanup(registry.stop)
+
+    def read(self, server, tool, args):
+        return EMPTY_MAIL if server == "mail" else NO_HITS
+
+    def test_mail_runs_while_another_writer_holds_teams(self):
+        other = intake.connect(Path(self.db.execute("PRAGMA database_list").fetchone()[2]))
+        self.addCleanup(other.close)
+        held = intake.source_lock(other, "teams-mentions")
+        self.addCleanup(intake.os.close, held)
+        report = feed.refresh(self.db, NOW, self.read, 120)
+        self.assertEqual((report["scanned"], report["skipped"]), (["mail"], {"teams-mentions": "busy"}))
+        self.assertEqual(self.db.execute(
+            "SELECT source, health FROM progress").fetchall(), [("mail", "ok")])
+
+    def test_time_budget_keeps_checkpoint_and_shrinks_window_until_it_fits(self):
+        start = NOW - 5 * 3600
+        with self.db:
+            self.db.execute("INSERT INTO progress VALUES ('teams-mentions', 0, ?, 'ok')", (start,))
+        progress = "SELECT checkpoint, health FROM progress"
+        self.assertEqual(intake.scan(self.db, NOW, self.read, sources=("teams-mentions",), budget=0), [])
+        self.assertEqual(self.db.execute(progress).fetchone(), (start, "time-budget"))
+        intake.scan(self.db, NOW, self.read, sources=("teams-mentions",))
+        self.assertEqual(self.db.execute(progress).fetchone(),
+                         (start - intake.OVERLAP + 3600, "backlog"))
+        self.assertEqual(self.db.execute("SELECT seconds FROM span").fetchone(), (7200,))
 
 
 if __name__ == "__main__":

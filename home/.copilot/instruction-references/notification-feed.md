@@ -57,9 +57,15 @@ systemctl --user daemon-reload && systemctl --user enable --now notification-fee
 journalctl --user -u notification-feed.service -n 20 --no-pager
 ```
 
-`feed.py refresh` exits 75 when `inbox_cycle.py` holds the lock (the next tick
-retries), skips when every source is newer than two minutes, backs off 5, 10,
-20 … 60 minutes after a 429, and otherwise exits 1 when a source did not
-finish. A normal tick is one mail page (30 rows) and one Teams search plus one
-read per new chat mention. The Decision Inbox (`inbox_cycle.py`) shares the
-same watermarks, so its hourly pass reads only what the timer has not.
+`feed.py refresh` scans mail first, then Teams mentions, each under its own
+per-source lock (`.mail.lock`, `.teams-mentions.lock` next to the database)
+and a 120-second budget, so a slow Teams backfill or an `inbox_cycle.py` pass
+never starves mail. A source is skipped when another writer holds its lock,
+during its own 429 backoff (5, 10, 20 … 60 minutes) or when it is under two
+minutes old. A source that runs out of budget keeps its checkpoint
+(`health: time-budget`) and halves its window for the next tick; complete
+windows grow it back. Exit 75 means mail was busy and nothing ran; exit 1
+means a scanned source failed. A normal tick is one mail page (30 rows) and
+one Teams search plus one read per new chat mention. The Decision Inbox
+(`inbox_cycle.py`) shares the same watermarks, so its hourly pass reads only
+what the timer has not.
