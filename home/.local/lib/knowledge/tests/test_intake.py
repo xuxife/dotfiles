@@ -277,6 +277,26 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(calls, [CHAT])
         self.assertEqual(i.status(self.db)["events"], 1)
 
+    def test_late_created_hits_are_verified_once_not_malformed(self):
+        calls = []
+
+        def read(server, tool, args):
+            if tool == "SearchTeamMessagesQueryParameters":
+                # Search matched on sent time; createdDateTime is after the window.
+                hits = [dict(message(ref, 900), chatId=CHAT) for ref in ("5", "8")]
+                container = {"hits": [{"resource": row} for row in hits],
+                             "moreResultsAvailable": False, "total": 2}
+                return {"rawResponse": json.dumps({"value": [{"hitsContainers": [container]}]})}
+            calls.append(args["messageId"])
+            return message(args["messageId"], 900, tagged=args["messageId"] == "5")
+
+        i.scan(self.db, NOW, read, sources=("teams-mentions",))
+        self.assertEqual(self.progress("teams-mentions"), (NOW, "ok"))
+        i.scan(self.db, NOW + 300, read, sources=("teams-mentions",))
+        self.assertEqual(self.progress("teams-mentions"), (NOW + 300, "ok"))
+        self.assertEqual(sorted(calls), ["5", "8"])
+        self.assertEqual(self.db.execute("SELECT ref FROM events").fetchall(), [("5",)])
+
     def test_sql_abort_between_events_and_checkpoint_rolls_back(self):
         self.db.executescript("""
             CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint ON progress

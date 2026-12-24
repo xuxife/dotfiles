@@ -305,14 +305,19 @@ def search(call, term, start, end):
     yield from window(start, end).values()
 
 
-def mentions(call, names, start, end):
+def mentions(call, names, start, end, known=frozenset(), plain=None):
+    """`known` chat (space, ref) pairs were already verified and are skipped;
+    untagged chat hits verified here are appended to `plain`."""
     channels = {}
     chats = set()
+    # Search filters on sent time, which can trail createdDateTime by minutes;
+    # widen consistency checks to the hits actually returned for this window.
+    low, high = start, end
     for row in search(call, min(names, key=lambda x: (len(x), x)), start, end):
         if row["chatId"] == "48:notes":
             continue
         when = timestamp(row["createdDateTime"])
-        require(start <= when < end)
+        low, high = min(low, when), max(high, when + 1)
         ref = identifier(row["id"], MID)
         space = identifier(row["chatId"], SPACE)
         if space.endswith(("@thread.skype", "@thread.tacv2")):
@@ -321,15 +326,17 @@ def mentions(call, names, start, end):
             channels.setdefault((identifier(identity["teamId"], GUID), space), set()).add(ref)
         else:
             chats.add((space, ref))
-    for space, ref in sorted(chats):
+    for space, ref in sorted(chats - known):
         row = check(call("teams", "GetChatMessage", {"chatId": space, "messageId": ref}))
         event = team_event(row, "", space, space, names)
-        require(event[4] == ref and start <= event[5] < end)
+        require(event[4] == ref and low <= event[5] < high)
         if event[6]:
             yield event
+        elif plain is not None:
+            plain.append((space, ref, event[5]))
     for (team, space), targets in channels.items():
-        for event in channel(call, team, space, names, start, end, targets):
-            require(start <= event[5] < end)
+        for event in channel(call, team, space, names, low, high, targets):
+            require(low <= event[5] < high)
             if event[6]:
                 yield event
 
@@ -341,7 +348,7 @@ def display_names(registry):
     return names
 
 
-def collect(source, start, end, invoke, deadline=None):
+def collect(source, start, end, invoke, deadline=None, known=frozenset(), plain=None):
     budget = 250
 
     def call(*args):
@@ -368,7 +375,7 @@ def collect(source, start, end, invoke, deadline=None):
     registry = json.loads(REGISTRY.read_text())
     names = display_names(registry)
     if source == "teams-mentions":
-        return mentions(call, names, start, end)
+        return mentions(call, names, start, end, known, plain)
     config = registry["channels"]["aks-dev-infra"]
     return channel(call, config["teamId"], config["channelId"], names, start, end)
 
@@ -404,6 +411,8 @@ def connect(path=None):
             fields TEXT, stored REAL, UNIQUE(service, space, ref));
         CREATE INDEX IF NOT EXISTS feed_kind ON feed(kind, cursor);
         CREATE TABLE IF NOT EXISTS span(source TEXT PRIMARY KEY, seconds INTEGER);
+        CREATE TABLE IF NOT EXISTS checked(space TEXT, ref TEXT, occurred REAL,
+            PRIMARY KEY(space, ref));
         CREATE VIEW IF NOT EXISTS queue AS
             SELECT service, team, space, root, count(*) AS events, max(occurred) AS latest,
                 max(occurred) FILTER (WHERE mentioned) AS last_tag,
@@ -467,9 +476,20 @@ def scan_one(db, now, invoke, source, budget):
                        (widest, source)).fetchone()
     end = min(now, start + span)
     deadline = None if budget is None else time.monotonic() + budget
+    # Chat hits already verified (tagged and stored, or untagged) are not
+    # fetched again, so overlap and retried windows cost only new hits.
+    known, plain = set(), []
+    if source == "teams-mentions":
+        known.update(db.execute("SELECT space, ref FROM checked"))
+        known.update(db.execute("SELECT space, ref FROM events WHERE service='teams' AND team=''"))
     try:
         require(end > start and (checkpoint is None or end >= checkpoint), "clock")
-        events = list(collect(source, start, end, invoke, deadline))
+        try:
+            events = list(collect(source, start, end, invoke, deadline, known, plain))
+        finally:
+            with db:
+                db.executemany("INSERT OR IGNORE INTO checked VALUES (?,?,?)", plain)
+                db.execute("DELETE FROM checked WHERE occurred < ?", (now - 3 * DAY,))
         with db:
             if source == "mail":
                 db.executemany("INSERT OR REPLACE INTO mail_screen VALUES (?,?)",
