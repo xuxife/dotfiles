@@ -437,6 +437,7 @@ def connect(path=None):
             fields TEXT, stored REAL, UNIQUE(service, space, ref));
         CREATE INDEX IF NOT EXISTS feed_kind ON feed(kind, cursor);
         CREATE TABLE IF NOT EXISTS span(source TEXT PRIMARY KEY, seconds INTEGER);
+        CREATE TABLE IF NOT EXISTS settled(source TEXT PRIMARY KEY, checkpoint REAL);
         CREATE TABLE IF NOT EXISTS checked(space TEXT, ref TEXT, occurred REAL,
             PRIMARY KEY(space, ref));
         CREATE VIEW IF NOT EXISTS queue AS
@@ -491,6 +492,12 @@ def scan_one(db, now, invoke, source, budget):
     anchor, checkpoint = db.execute(
         "SELECT anchor, checkpoint FROM progress WHERE source=?", (source,)).fetchone()
     start = anchor if checkpoint is None else checkpoint - OVERLAP
+    # A checkpoint written while already OVERLAP behind real time had nothing
+    # left to index late, so a backlog advances by whole spans.
+    if checkpoint is not None and db.execute(
+            "SELECT 1 FROM settled WHERE source=? AND checkpoint=?",
+            (source, checkpoint)).fetchone():
+        start = checkpoint
     # Backfill the first pre-screening window once on existing queues.
     if (source == "mail" and checkpoint is not None
             and db.execute("SELECT 1 FROM events WHERE service='mail' LIMIT 1").fetchone()
@@ -529,6 +536,9 @@ def scan_one(db, now, invoke, source, budget):
             db.execute("""UPDATE progress SET checkpoint=?, health=?
                           WHERE source=? AND (checkpoint IS NULL OR checkpoint<=?)""",
                        (end, "ok" if end == now else "backlog", source, end))
+            db.execute("DELETE FROM settled WHERE source=?", (source,))
+            if end <= now - OVERLAP:
+                db.execute("INSERT INTO settled VALUES (?, ?)", (source, end))
             if span < widest:
                 db.execute("INSERT OR REPLACE INTO span VALUES (?, ?)",
                            (source, min(widest, span * 2)))

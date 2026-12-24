@@ -316,6 +316,24 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual({r for r, in self.db.execute("SELECT ref FROM checked")},
                          {"4", "5", "7", "9"})
 
+    def test_settled_backlog_windows_skip_the_overlap(self):
+        queries = []
+
+        def read(server, tool, args):
+            queries.append(args["queryString"])
+            container = {"hits": [], "moreResultsAvailable": False, "total": 0}
+            return {"rawResponse": json.dumps({"value": [{"hitsContainers": [container]}]})}
+
+        self.db.execute("INSERT INTO span VALUES ('teams-mentions', 1200)")
+        i.scan(self.db, NOW, read, sources=("teams-mentions",))
+        self.assertEqual(self.progress("teams-mentions"), (NOW - 2400, "backlog"))
+        i.scan(self.db, NOW, read, sources=("teams-mentions",))
+        self.assertIn("sent>=" + i.utc(NOW - 2400), queries[-1])
+        i.scan(self.db, NOW, read, sources=("teams-mentions",))
+        self.assertEqual(self.progress("teams-mentions"), (NOW, "ok"))
+        i.scan(self.db, NOW + 60, read, sources=("teams-mentions",))
+        self.assertIn("sent>=" + i.utc(NOW - i.OVERLAP), queries[-1])
+
     def test_sql_abort_between_events_and_checkpoint_rolls_back(self):
         self.db.executescript("""
             CREATE TRIGGER fail_checkpoint BEFORE UPDATE OF checkpoint ON progress
