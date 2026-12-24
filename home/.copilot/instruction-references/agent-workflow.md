@@ -124,6 +124,18 @@ with `inspect WORK REVISION`; never resend or replay on interruption, expiry,
 deferral, ambiguous receipts or lost claim output. A choice does not authorize
 an external write, grant access or replace a required human approval.
 
+## Notification feed: read it, do not poll
+
+The latest IcM, ADO, EV2, Approval Service, human mail and Teams @-mentions
+are in one shared local store, refreshed every 5 minutes by
+`notification-feed.timer`. Read it with
+`python3 -I -B ~/.dotfiles/home/.local/lib/knowledge/feed.py read [--kind icm]
+[--since ISO | --cursor N] [--json]` and check `feed.py status`; both are
+offline. Do not poll mail or Teams through amcp to look for notifications;
+parallel polling causes 429 throttling for every agent. Stale is not empty:
+when `stale` is set, report the gap instead of "nothing new". Details:
+`notification-feed.md`.
+
 ## Browser: no corporate sign-in
 
 The VS Code integrated browser cannot sign in to the @microsoft.com account, so
