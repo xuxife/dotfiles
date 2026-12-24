@@ -7,7 +7,9 @@ batches and count potential decisions. The optional seven-day channel pass
 is expensive. --channel-if-needed scans it if missing, unhealthy, at least
 12 hours old, or a verified channel reply tag crossed its checkpoint. This
 does not extend decision freshness. An unscanned or stale channel is not
-clearance. Exit 75 for overlap, 1 for gaps/backlog in this pass. After a
+clearance. Each source has a BUDGET-second wall-clock cap and its own lock:
+a source busy in feed.py refresh is skipped, and one that runs out keeps its
+checkpoint and retries a smaller window next time. Exit 75 for overlap, 1 for gaps/backlog in this pass. After a
 timeout check intake.py status before resuming.
 """
 import argparse
@@ -27,6 +29,8 @@ import intake
 import review
 sys.path.pop(0)
 
+BUDGET = 240
+
 
 def channel_due(inbox, now):
     row = inbox.execute("SELECT checkpoint,health FROM progress WHERE source='teams-channel'").fetchone()
@@ -41,11 +45,11 @@ def collect(include_channel, call, *, channel_if_needed=False):
     sources = ["mail", "teams-mentions"]
     with closing(intake.connect(intake.DB)) as inbox:
         for source in sources:
-            intake.scan(inbox, int(time.time()), call, sources=(source,))
+            intake.scan(inbox, int(time.time()), call, sources=(source,), budget=BUDGET)
         now = int(time.time())
         if include_channel or (channel_if_needed and channel_due(inbox, now)):
             sources.append("teams-channel")
-            intake.scan(inbox, now, call, sources=("teams-channel",))
+            intake.scan(inbox, now, call, sources=("teams-channel",), budget=BUDGET)
         report = intake.status(inbox)
         checkpoints = dict(inbox.execute("SELECT source,checkpoint FROM progress"))
     report["scanned"] = sources
