@@ -738,6 +738,41 @@
   },
   "red flag": {
    "same_as": "winterchimes"
+  },
+  "notification feed": {
+   "terms": [
+    "feed.py",
+    "最新消息",
+    "最新通知",
+    "icm 邮件",
+    "ado 通知",
+    "ev2 rollout 通知",
+    "rollout 通知",
+    "approval service",
+    "teams mention",
+    "429",
+    "throttled",
+    "too many requests"
+   ],
+   "pin": [
+    "runbook:notification-feed"
+   ],
+   "note": "Read notifications (IcM/ADO/EV2/approval mail, Teams mentions) from the shared feed: python3 -I -B ~/.dotfiles/home/.local/lib/knowledge/feed.py read|status; never poll mail/Teams yourself (429). Stale is not empty."
+  },
+  "最新消息": {
+   "same_as": "notification feed"
+  },
+  "icm 邮件": {
+   "same_as": "notification feed"
+  },
+  "ado 通知": {
+   "same_as": "notification feed"
+  },
+  "ev2 rollout 通知": {
+   "same_as": "notification feed"
+  },
+  "429": {
+   "same_as": "notification feed"
   }
  }
 }

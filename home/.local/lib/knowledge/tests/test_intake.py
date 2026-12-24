@@ -112,7 +112,12 @@ class IntakeTest(unittest.TestCase):
         self.assertEqual(self.db.execute(
             "SELECT team, space, root, events, self_replied FROM queue WHERE root='1'").fetchone(),
             (TEAM, CHANNEL, "1", 3, 0))
-        self.assertNotIn(CANARY, "".join(self.db.iterdump()))
+        # Only the feed keeps mail subjects; Teams bodies are never stored.
+        self.assertNotIn(CANARY, "".join(x for x in self.db.iterdump() if '"feed"' not in x))
+        self.assertEqual(self.db.execute(
+            "SELECT service, kind, subject FROM feed ORDER BY cursor").fetchall(),
+            [("mail", "other", CANARY)] + [("teams", "mention", None)] * 3
+            + [("mail", "other", CANARY)])
 
     def test_reply_to_old_root_not_name_match_or_stale_answer(self):
         self.fixture.answered = True

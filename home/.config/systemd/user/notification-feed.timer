@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh the notification feed every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=20s
+Unit=notification-feed.service
+
+[Install]
+WantedBy=timers.target

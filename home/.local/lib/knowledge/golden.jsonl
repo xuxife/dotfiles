@@ -70,3 +70,6 @@
 {"query":"用 canvas 汇报","expect":["runbook:agent-workflow"],"k":1}
 {"query":"决策收件箱","expect":["runbook:agent-workflow"],"k":1}
 {"query":"Decision Inbox","expect":["runbook:agent-workflow"],"k":1}
+{"query":"看一下最新消息里有没有 icm 邮件","expect":["runbook:notification-feed"],"k":1}
+{"query":"notification feed","expect":["runbook:notification-feed"],"k":1}
+{"query":"ev2 rollout 通知","expect":["runbook:notification-feed"],"k":3}
