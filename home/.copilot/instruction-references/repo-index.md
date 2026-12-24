@@ -123,6 +123,7 @@ the sync reports `outside shallow window`; recover with
 | `aks-wiki` | ADO `CloudNativeCompute` | **`wikiMaster`** | The **team wiki** — the `CloudNativeCompute.wiki` repo behind `_wiki/wikis/CloudNativeCompute.wiki`. Shallow clone (`--depth 50`); ~31k pages. Edit via a worktree + PR. |
 | `pp-wiki` | ADO `CloudNativeCompute/personalplayground` | `main` | **Personal wiki.** Notes filed per alias (mine: `Xingfei-Xu`). Shallow clone. Broadly useful docs get promoted to `aks-wiki`. |
 | `ostc-sfi` | GitHub `azure-management-and-platforms` | `main` | SFI tracker: S360 action items for `OSTC_SubscriptionContainer`, `yudian_team`, `huishao_team`. |
+| `copilot-canvas` | GitHub `xuxife` (private) | `main` | Canvas-centric personal agent app built on Copilot (Agent Host / AHP canvases, short hidden sessions, Mac + iOS). Started 2026-12-24; design and upstream research under `docs/`. |
 
 ### Upstream / external
 | Repo | Host | Default | What it is |
