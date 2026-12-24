@@ -18,7 +18,7 @@ APPROVAL = re.compile(r"Approval Service Request (\w+(?: \w+)?) - (.*)", re.S)
 SAFEFLY = re.compile(r"Safefly #?([\d.]+) - (.*) has been (\w+)", re.S)
 ROLLOUT = re.compile(r"Rollout Progress Notification for:\s*([^,]+),\s*([^,]+),\s*([^,]+)")
 SERVICE = re.compile(r"(?:^|[._+-])(?:no-?reply|donotreply|notifications?|alerts?|automation|"
-                     r"daemon|mailer|bot|svc|service)(?:$|[._+-])|^spacesa$", re.I)
+                     r"daemon|mailer|bot|svc|service)(?:$|[._+-])|^(?:spacesa|prodcatd)$", re.I)
 SENDERS = {
     "becim@microsoft.com": "icm", "icmcri2@microsoft.com": "icm", "alertosd@microsoft.com": "icm",
     "azuredevops@microsoft.com": "ado", "apprsvc@microsoft.com": "approval",
@@ -81,7 +81,7 @@ def classify(sender, subject):
     sender = (sender or "").strip().lower()
     subject = " ".join((subject or "").split())
     kind = SENDERS.get(sender)
-    if kind is None and sender.startswith("gautosa") and sender.endswith("@microsoft.com"):
+    if kind is None and sender.startswith(("gautosa", "icmcal")) and sender.endswith("@microsoft.com"):
         kind = "icm"
     if kind == "icm":
         return kind, icm(subject)

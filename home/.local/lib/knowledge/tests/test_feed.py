@@ -47,6 +47,8 @@ class ClassifyTest(unittest.TestCase):
             ("safefly-notification@microsoft.com", "Safefly #1.5 - Svc has been approved",
              "approval", {"safefly": "1.5", "name": "Svc", "state": "approved"}),
             ("spacesa@microsoft.com", "x", "other", {}),
+            ("prodcatd@microsoft.com", "x", "other", {}),
+            ("icmcal04@microsoft.com", "x", "icm", {}),
             ("noreply@engage.mail.microsoft", "Digest", "other", {}),
             ("", "", "other", {}),
         ]
