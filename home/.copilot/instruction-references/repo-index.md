@@ -124,6 +124,7 @@ the sync reports `outside shallow window`; recover with
 | `pp-wiki` | ADO `CloudNativeCompute/personalplayground` | `main` | **Personal wiki.** Notes filed per alias (mine: `Xingfei-Xu`). Shallow clone. Broadly useful docs get promoted to `aks-wiki`. |
 | `ostc-sfi` | GitHub `azure-management-and-platforms` | `main` | SFI tracker: S360 action items for `OSTC_SubscriptionContainer`, `yudian_team`, `huishao_team`. |
 | `copilot-canvas` | GitHub `xuxife` (private) | `main` | Canvas-centric personal agent app built on Copilot (Agent Host / AHP canvases, short hidden sessions, Mac + iOS). Started 2026-12-24; design and upstream research under `docs/`. |
+| `vscode-agent-ios` | GitHub `xuxife` (private) | `main` | Native SwiftUI iOS client for remote Agent Hosts, plus Go `tools/agent-notify`. Since 2026-12-28 develop on the devbox (worktrees here, push branches); the Mac (`~/repo/vscode-agent-ios`) only does Apple-only steps: `swift test` (PoCCore imports Security/Network/CryptoKit), xcodebuild, simulator, Release IPA, phone install. Every pushed branch runs `.github/workflows/mac-ci.yml` on self-hosted runner `xuxife-macbook` (`make test`, `make build`, agent-notify `go test`); read results with `gh run list/view -R xuxife/vscode-agent-ios` as `xuxife`. Release and device steps go to a Mac Agent Host remote session (`create_remote_session`), not SSH. Read the repo's `AGENTS.md` first. |
 
 ### Upstream / external
 | Repo | Host | Default | What it is |
