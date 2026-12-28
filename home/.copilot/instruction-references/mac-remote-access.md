@@ -1,6 +1,6 @@
 ---
-keywords: [mac, macbook, iroh-ssh, dev tunnel, android device, adb, ios app]
-last_verified: 2026-10-01
+keywords: [mac, macbook, iroh-ssh, dev tunnel, android device, adb, ios app, xdg-open, open url on mac, oauth callback, remote login, agent host discovery]
+last_verified: 2026-12-28
 verified_by: file last edited (baseline 2026-12-22)
 freshness_days: 90
 ---
@@ -64,3 +64,35 @@ Settings → General → Sharing). When it is off, iroh-ssh also fails with
 `Connection timed out during banner exchange`, so check this before chasing
 sshd pile-ups: if the session count is low or the Mac is otherwise online, ask
 the user to re-enable Remote Login (verified 2026-12-28).
+
+## Opening URLs on the Mac without Remote Login
+
+`~/.local/bin/xdg-open` first asks the Mac open bridge and only falls back to
+the SSH path above when no bridge is connected (exit 3 from the queue). The Mac
+LaunchAgent `dev.xuxife.mac-open-bridge` runs `~/.local/bin/mac-open-bridge`,
+which keeps an outbound SSH session (`devbox-cf`, then `devbox-iroh`) running
+`~/.local/bin/mac-open-queue serve` on the devbox. It only opens http(s) URLs
+and, for a loopback OAuth callback port, adds a 180-second `-L` forward on the
+same connection, so the browser's `localhost:<port>` reaches the devbox. Nothing
+connects into the Mac and the devbox gets no Mac shell, so this keeps working
+while policy has Remote Login off. Do not replace it with a user-level sshd;
+that would undo the policy.
+
+Check it with `ls ~/.local/state/mac-open/alive/` on the devbox (a file younger
+than 30 seconds means a live bridge) and `~/Library/Logs/mac-open-bridge.log` on
+the Mac, which logs URLs without their query strings. Sources live in
+`~/.dotfiles/home/.local/bin/{xdg-open,mac-open-queue,mac-open-bridge}` and
+`home/Library/LaunchAgents/dev.xuxife.mac-open-bridge.plist`; the Mac copies
+were installed by hand, so copy them again after changes and run
+`launchctl kickstart -k gui/$(id -u)/dev.xuxife.mac-open-bridge`. Verified
+2026-12-28: `xdg-open http://localhost:38765/...` opened in the Mac browser in
+about 1s and the request reached a devbox loopback server.
+
+Agent Host discovery between the two machines uses VS Code's built-in remote
+connections, not this bridge. Both machines should share through Dev Tunnel
+(`chat.agentHost.remoteConnections: devTunnel`; switch it from the Remote
+Connections menu because editing the setting turns sharing off). The
+`githubEnvironment` mode mirrors session actions to GitHub without end-to-end
+encryption, so avoid it for work sessions. Devbox tunnel: `spiffy-book-ndp1ldd`;
+Mac tunnel: `interesting-fog-rgrdjn6`; `devtunnel list` shows whether each has
+a host connection.

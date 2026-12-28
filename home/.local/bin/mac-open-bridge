@@ -1,0 +1,128 @@
+#!/usr/bin/python3
+"""Mac side of the open bridge (run by LaunchAgent dev.xuxife.mac-open-bridge).
+
+Keeps an outbound SSH session to the devbox running `mac-open-queue serve`.
+For each request it only opens an http(s) URL and, when asked, forwards one
+loopback OAuth callback port to the devbox for a few minutes. No inbound
+connection or remote shell on the Mac is involved.
+"""
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import urlsplit
+
+HOSTS = os.environ.get("MAC_OPEN_BRIDGE_HOSTS", "devbox-cf devbox-iroh").split()
+REMOTE_CMD = os.environ.get("MAC_OPEN_BRIDGE_REMOTE", "~/.local/bin/mac-open-queue serve")
+FORWARD_SECONDS = 180
+SSH = "/usr/bin/ssh"
+
+
+def log(msg):
+    sys.stderr.write(time.strftime("%Y-%m-%dT%H:%M:%S ") + msg + "\n")
+    sys.stderr.flush()
+
+
+def safe_url(url):
+    parts = urlsplit(url)
+    return "%s://%s%s" % (parts.scheme, parts.netloc, parts.path)
+
+
+def validate(req):
+    url = req.get("url")
+    if not isinstance(url, str) or len(url) > 16384:
+        return "bad url"
+    if any(c.isspace() or ord(c) < 32 for c in url):
+        return "bad url"
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return "only http(s) URLs are allowed"
+    port = req.get("port")
+    if port is not None and (not isinstance(port, int) or not 1024 <= port <= 65535):
+        return "bad port"
+    return None
+
+
+class Session:
+    def __init__(self, host):
+        self.host = host
+        self.ctl = os.path.expanduser("~/.ssh/mob-%s.sock" % host)
+        self.lock = threading.Lock()
+        self.proc = None
+
+    def send(self, obj):
+        with self.lock:
+            try:
+                self.proc.stdin.write((json.dumps(obj) + "\n").encode())
+                self.proc.stdin.flush()
+            except (BrokenPipeError, ValueError):
+                pass
+
+    def ssh_ctl(self, op, spec):
+        return subprocess.run([SSH, "-S", self.ctl, "-O", op, "-L", spec, self.host],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=15)
+
+    def handle_open(self, req):
+        err = validate(req)
+        if not err and req.get("port"):
+            spec = "127.0.0.1:%d:127.0.0.1:%d" % (req["port"], req["port"])
+            r = self.ssh_ctl("forward", spec)
+            if r.returncode != 0:
+                err = "forward failed: " + r.stderr.decode(errors="replace").strip()[:200]
+            else:
+                threading.Timer(FORWARD_SECONDS, self.ssh_ctl, ("cancel", spec)).start()
+        if not err:
+            r = subprocess.run(["/usr/bin/open", req["url"]], stderr=subprocess.PIPE)
+            if r.returncode != 0:
+                err = "open failed: " + r.stderr.decode(errors="replace").strip()[:200]
+        shown = safe_url(req["url"]) if isinstance(req.get("url"), str) else "?"
+        log("%s %s port=%s via %s%s" % ("opened" if not err else "rejected", shown, req.get("port"),
+                                         self.host, "" if not err else ": " + err))
+        self.send({"type": "ack", "id": req.get("id"), "ok": err is None, "error": err})
+
+    def run(self):
+        try:
+            os.unlink(self.ctl)
+        except FileNotFoundError:
+            pass
+        self.proc = subprocess.Popen(
+            [SSH, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15",
+             "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=yes", "-o", "ControlPath=" + self.ctl,
+             "-o", "ControlPersist=no", self.host, REMOTE_CMD],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        connected_at = None
+        for raw in self.proc.stdout:
+            try:
+                msg = json.loads(raw)
+            except ValueError:
+                continue
+            kind = msg.get("type")
+            if kind == "hello":
+                connected_at = time.time()
+                log("connected via %s" % self.host)
+            elif kind == "ping":
+                self.send({"type": "pong"})
+            elif kind == "open":
+                threading.Thread(target=self.handle_open, args=(msg,), daemon=True).start()
+        self.proc.wait()
+        log("session via %s ended (rc=%s)" % (self.host, self.proc.returncode))
+        return connected_at
+
+
+def main():
+    i = 0
+    while True:
+        host = HOSTS[i % len(HOSTS)]
+        connected_at = Session(host).run()
+        if connected_at and time.time() - connected_at > 60:
+            i = 0  # a healthy session dropped: retry the preferred host first
+            time.sleep(2)
+        else:
+            i += 1
+            time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()

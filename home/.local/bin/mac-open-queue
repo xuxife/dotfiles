@@ -1,0 +1,174 @@
+#!/usr/bin/python3
+"""Devbox side of the Mac open bridge.
+
+The Mac keeps an outbound SSH session running `mac-open-queue serve`; requests
+queued by `mac-open-queue open` are streamed to it as JSON lines and the Mac
+answers with acks. Nothing connects into the Mac, so macOS Remote Login can
+stay off.
+"""
+import argparse
+import json
+import os
+import select
+import sys
+import time
+import uuid
+
+STATE = os.path.expanduser(os.environ.get("MAC_OPEN_STATE", "~/.local/state/mac-open"))
+QUEUE = os.path.join(STATE, "queue")
+CLAIMED = os.path.join(STATE, "claimed")
+ACKS = os.path.join(STATE, "acks")
+ALIVE = os.path.join(STATE, "alive")
+PING_EVERY = 10
+CLIENT_SILENCE_LIMIT = 35
+ALIVE_FRESH = 30
+REQUEST_MAX_AGE = 30
+
+
+def ensure_dirs():
+    for d in (STATE, QUEUE, CLAIMED, ACKS, ALIVE):
+        os.makedirs(d, mode=0o700, exist_ok=True)
+
+
+def write_atomic(path, obj):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(obj, f)
+    os.replace(tmp, path)
+
+
+def bridge_alive():
+    now = time.time()
+    try:
+        names = os.listdir(ALIVE)
+    except FileNotFoundError:
+        return False
+    for name in names:
+        try:
+            if now - os.path.getmtime(os.path.join(ALIVE, name)) < ALIVE_FRESH:
+                return True
+        except FileNotFoundError:
+            pass
+    return False
+
+
+def cmd_open(args):
+    ensure_dirs()
+    if not bridge_alive():
+        print("[mac-open] no live bridge", file=sys.stderr)
+        return 3
+    req_id = uuid.uuid4().hex
+    req = {"id": req_id, "url": args.url, "port": args.port, "ts": time.time()}
+    write_atomic(os.path.join(QUEUE, req_id + ".json"), req)
+    ack_path = os.path.join(ACKS, req_id + ".json")
+    deadline = time.time() + args.timeout
+    while time.time() < deadline:
+        if os.path.exists(ack_path):
+            with open(ack_path) as f:
+                ack = json.load(f)
+            os.unlink(ack_path)
+            if ack.get("ok"):
+                print("[mac-open] opened on Mac via bridge" + (" with callback port %s" % args.port if args.port else ""))
+                return 0
+            print("[mac-open] Mac rejected request: %s" % ack.get("error"), file=sys.stderr)
+            return 1
+        time.sleep(0.2)
+    try:
+        os.unlink(os.path.join(QUEUE, req_id + ".json"))
+        print("[mac-open] bridge did not claim request", file=sys.stderr)
+        return 3
+    except FileNotFoundError:
+        print("[mac-open] bridge claimed request but did not ack in time", file=sys.stderr)
+        return 1
+
+
+def cmd_serve(_args):
+    ensure_dirs()
+    alive = os.path.join(ALIVE, str(os.getpid()))
+    last_ping = 0.0
+    last_client = time.time()
+    buf = b""
+
+    def send(obj):
+        sys.stdout.write(json.dumps(obj) + "\n")
+        sys.stdout.flush()
+
+    def handle(line):
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            return
+        if msg.get("type") == "ack" and isinstance(msg.get("id"), str):
+            rid = os.path.basename(msg["id"])
+            write_atomic(os.path.join(ACKS, rid + ".json"), {"ok": bool(msg.get("ok")), "error": msg.get("error")})
+            try:
+                os.unlink(os.path.join(CLAIMED, rid + ".json"))
+            except FileNotFoundError:
+                pass
+
+    try:
+        send({"type": "hello", "version": 1})
+        while True:
+            now = time.time()
+            if now - last_client > CLIENT_SILENCE_LIMIT:
+                return 0
+            if now - last_ping >= PING_EVERY:
+                send({"type": "ping"})
+                last_ping = now
+            # Only advertise and claim while the client has answered recently.
+            if now - last_client < ALIVE_FRESH - 5:
+                with open(alive, "w") as f:
+                    f.write(str(now))
+                for name in sorted(os.listdir(QUEUE)):
+                    if not name.endswith(".json"):
+                        continue
+                    src, dst = os.path.join(QUEUE, name), os.path.join(CLAIMED, name)
+                    try:
+                        os.rename(src, dst)
+                    except FileNotFoundError:
+                        continue
+                    try:
+                        with open(dst) as f:
+                            req = json.load(f)
+                    except ValueError:
+                        os.unlink(dst)
+                        continue
+                    if now - req.get("ts", 0) > REQUEST_MAX_AGE:
+                        handle(json.dumps({"type": "ack", "id": req["id"], "ok": False, "error": "expired"}))
+                        continue
+                    send({"type": "open", "id": req["id"], "url": req["url"], "port": req.get("port")})
+            ready, _, _ = select.select([sys.stdin], [], [], 0.3)
+            if ready:
+                data = os.read(sys.stdin.fileno(), 65536)
+                if not data:
+                    return 0
+                last_client = time.time()
+                buf += data
+                while b"\n" in buf:
+                    line, buf = buf.split(b"\n", 1)
+                    handle(line.decode("utf-8", "replace"))
+    except BrokenPipeError:
+        return 0
+    finally:
+        try:
+            os.unlink(alive)
+        except FileNotFoundError:
+            pass
+
+
+def main():
+    p = argparse.ArgumentParser(prog="mac-open-queue")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    o = sub.add_parser("open", help="ask the connected Mac to open a URL")
+    o.add_argument("url")
+    o.add_argument("--port", type=int, help="loopback OAuth callback port to forward from the Mac back to the devbox")
+    o.add_argument("--timeout", type=float, default=15)
+    o.set_defaults(func=cmd_open)
+    s = sub.add_parser("serve", help="run by the Mac over SSH")
+    s.set_defaults(func=cmd_serve)
+    args = p.parse_args()
+    sys.exit(args.func(args))
+
+
+if __name__ == "__main__":
+    main()

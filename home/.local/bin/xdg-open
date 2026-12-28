@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Open a URL on the laptop over iroh, reverse-forwarding the OAuth
+# localhost callback port back to this devbox so interactive Entra login works.
+url="${1:-}"
+MAC_HOSTS="${XDG_MAC_HOSTS:-${XDG_MAC_HOST:-xuxife@4cabec591f99968fd429f3fb4926e5558317510a8a4229c9e684a00eafe9f2e2}}"
+
+[ -n "$url" ] || { echo "usage: xdg-open <url>" >&2; exit 2; }
+
+echo "$(date) $url" >> /tmp/gcm-url.log
+echo "$url" > /tmp/gcm-url.txt
+
+# Match the loopback callback host in either plain or percent-encoded form.
+# MCP OAuth clients commonly use 127.0.0.1 rather than the literal "localhost",
+# and missing that meant no reverse tunnel was set up and the callback hung.
+port=$(printf '%s' "$url" | grep -oiE '(localhost|127\.0\.0\.1|\[::1\]|%5B::1%5D)(%3a|:)[0-9]+' | grep -oE '[0-9]+$' | head -1)
+# Preferred path: the Mac's outbound bridge (mac-open-bridge LaunchAgent), which
+# works even when corporate policy turns macOS Remote Login off. Exit 3 means
+# no bridge is connected or it did not claim the request, so fall back to SSH.
+bridge_args=("$url")
+[ -n "$port" ] && bridge_args+=(--port "$port")
+"$HOME/.local/bin/mac-open-queue" open "${bridge_args[@]}"
+case $? in
+  0) echo "$url" | tee /dev/tty 2>/dev/null || true; exit 0 ;;
+  3) ;;
+  *) echo "[xdg-open] bridge failed; trying SSH to the Mac" >&2 ;;
+esac
+
+ssh_opts=(-o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=15 -o StrictHostKeyChecking=accept-new
+  -o "ProxyCommand=/usr/local/bin/iroh-ssh proxy %h")
+read -ra mac_hosts <<< "$MAC_HOSTS"
+printf -v open_command 'open %q' "$url"
+
+for mac in "${mac_hosts[@]}"; do
+  # printf %q safely quotes the URL expanded into the remote shell command.
+  # shellcheck disable=SC2029
+  if [ -n "$port" ]; then
+    if ssh "${ssh_opts[@]}" -o ExitOnForwardFailure=yes -f \
+      -R "${port}:localhost:${port}" "$mac" "$open_command; sleep 180" >/dev/null 2>&1; then
+      echo "[xdg-open] opened on $mac with reverse tunnel for callback port $port"
+      echo "$url" | tee /dev/tty 2>/dev/null || true
+      exit 0
+    fi
+  elif ssh "${ssh_opts[@]}" "$mac" "$open_command" >/dev/null 2>&1; then
+    echo "[xdg-open] opened on $mac (no callback port detected)"
+    echo "$url" | tee /dev/tty 2>/dev/null || true
+    exit 0
+  fi
+  echo "[xdg-open] failed to open on $mac; trying next endpoint" >&2
+done
+
+echo "[xdg-open] failed to open URL on every configured Mac endpoint" >&2
+echo "$url" | tee /dev/tty 2>/dev/null || true
+exit 1
