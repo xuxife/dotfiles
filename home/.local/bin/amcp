@@ -113,6 +113,32 @@ AGENT365_SERVER_SCOPE = {
 #    can't be minted silently (needs consent), we fail fast with the exact azureauth command.
 HEADER_AUTH_CACHE = os.path.expanduser("~/.local/agency/amcp_header_auth.json")
 
+AGENCY_HOME = Path("~/.config/agency").expanduser()
+
+
+def _agency_version(path):
+    try:
+        return tuple(int(part) for part in path.name.split("."))
+    except ValueError:
+        return None
+
+
+def agency_bin():
+    """Resolve agency on every call, because it self-updates and agent shells lack its PATH entry.
+
+    The installer repoints ~/.config/agency/CurrentVersion after each update, so prefer it over
+    PATH (which may name a pinned, older version directory). AMCP_AGENCY overrides both.
+    """
+    if os.environ.get("AMCP_AGENCY"):
+        return os.environ["AMCP_AGENCY"]
+    candidates = [AGENCY_HOME / "CurrentVersion" / "agency"]
+    versions = [d for d in AGENCY_HOME.glob("*") if _agency_version(d) is not None]
+    candidates += [d / "agency" for d in sorted(versions, key=_agency_version, reverse=True)]
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return shutil.which("agency") or "agency"
+
 
 def _load_header_cache():
     try:
@@ -632,7 +658,7 @@ def run_one(name, extra, tool, args, timeout=None, argv=None, env_extra=None,
     else:
         req2 = {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                 "params": {"name": tool, "arguments": args}}
-    p = subprocess.Popen(argv or ["agency", "mcp", name, *extra], stdin=subprocess.PIPE,
+    p = subprocess.Popen(argv or [agency_bin(), "mcp", name, *extra], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
                          env=child_env)
     results = {}
@@ -2418,7 +2444,7 @@ def discover_tools(server, *, refresh=False, extra=()):
 def _available_servers():
     names = SERVER_HINTS.copy()
     try:
-        out = subprocess.run(["agency", "mcp", "--help"], capture_output=True,
+        out = subprocess.run([agency_bin(), "mcp", "--help"], capture_output=True,
                              text=True, timeout=5, check=True)
         commands = out.stdout.split("Commands:", 1)[1].split("\n\n", 1)[0]
         for line in commands.splitlines():

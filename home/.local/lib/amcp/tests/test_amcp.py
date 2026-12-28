@@ -17,6 +17,49 @@ amcp = importlib.util.module_from_spec(spec)
 loader.exec_module(amcp)
 
 
+class AgencyBinaryTests(unittest.TestCase):
+    def install(self, home, version):
+        binary = home / version / "agency"
+        binary.parent.mkdir()
+        binary.write_text("#!/bin/sh\n")
+        binary.chmod(0o755)
+        return binary
+
+    def resolve(self, home, **env):
+        with mock.patch.object(amcp, "AGENCY_HOME", home), \
+                mock.patch.dict(amcp.os.environ, env, clear=False), \
+                mock.patch.object(amcp.shutil, "which", return_value=None):
+            if "AMCP_AGENCY" not in env:
+                amcp.os.environ.pop("AMCP_AGENCY", None)
+            return amcp.agency_bin()
+
+    def test_follows_current_version_after_self_update(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = pathlib.Path(directory)
+            self.install(home, "2026.12.8.2")
+            newer = self.install(home, "2026.12.20.1")
+            (home / "CurrentVersion").symlink_to(home / "2026.12.8.2")
+            self.assertEqual(self.resolve(home), str(home / "CurrentVersion" / "agency"))
+            (home / "CurrentVersion").unlink()
+            (home / "CurrentVersion").symlink_to(newer.parent)
+            self.assertEqual(pathlib.Path(self.resolve(home)).resolve(), newer)
+
+    def test_broken_current_version_uses_newest_numeric_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = pathlib.Path(directory)
+            self.install(home, "2026.9.30.1")
+            newest = self.install(home, "2026.12.8.2")
+            (home / "CurrentVersion").symlink_to(home / "missing")
+            self.assertEqual(self.resolve(home), str(newest))
+
+    def test_override_wins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(
+                self.resolve(pathlib.Path(directory), AMCP_AGENCY="/opt/agency"),
+                "/opt/agency",
+            )
+
+
 class AuthDiscoveryTests(unittest.TestCase):
     def test_missing_challenge_scope_uses_resource_metadata(self):
         with tempfile.TemporaryDirectory() as directory:
