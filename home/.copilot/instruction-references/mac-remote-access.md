@@ -58,3 +58,9 @@ adb devices -l
 If the device is `unauthorized`, ask the user to unlock it and approve the
 computer's USB debugging fingerprint. Do not expose the ADB server on a network
 port; keep it local to the Mac and invoke it over SSH.
+
+Corporate device policy repeatedly turns off macOS Remote Login (System
+Settings → General → Sharing). When it is off, iroh-ssh also fails with
+`Connection timed out during banner exchange`, so check this before chasing
+sshd pile-ups: if the session count is low or the Mac is otherwise online, ask
+the user to re-enable Remote Login (verified 2026-12-28).
