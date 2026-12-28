@@ -89,10 +89,12 @@ were installed by hand, so copy them again after changes and run
 about 1s and the request reached a devbox loopback server.
 
 Agent Host discovery between the two machines uses VS Code's built-in remote
-connections, not this bridge. Both machines should share through Dev Tunnel
-(`chat.agentHost.remoteConnections: devTunnel`; switch it from the Remote
-Connections menu because editing the setting turns sharing off). The
-`githubEnvironment` mode mirrors session actions to GitHub without end-to-end
-encryption, so avoid it for work sessions. Devbox tunnel: `spiffy-book-ndp1ldd`;
+connections, not this bridge. As of 2026-12-28 both machines are discovered
+through Mission Control (`chat.agentHost.remoteConnections: githubEnvironment`;
+the devbox Agent Host log shows heartbeats), and the user chose to keep it even
+though it mirrors session metadata to GitHub without end-to-end encryption.
+Switching to Dev Tunnel only must be done from the Remote Connections menu:
+editing the setting withdraws sharing immediately and only the UI starts the
+tunnel, so it cannot be done over SSH alone. Devbox tunnel: `spiffy-book-ndp1ldd`;
 Mac tunnel: `interesting-fog-rgrdjn6`; `devtunnel list` shows whether each has
 a host connection.
