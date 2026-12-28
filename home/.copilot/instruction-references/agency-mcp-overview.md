@@ -15,3 +15,9 @@ Agency and the other servers managed by `amcp` are one-shot, not registered
 in the chat context. Where configured, Google Workspace and Google Maps
 remain deferred native Copilot MCP tools. GitHub uses `gh`. Phone alerts go
 through Bark (`agent-notify`); the Telegram server was retired on 2026-12-23.
+
+Agency self-updates and only fish puts it on PATH, so a bare `agency` fails in
+agent bash shells. amcp resolves it itself on every call, via
+`~/.config/agency/CurrentVersion/agency`, falling back to the newest version
+directory and then PATH; `AMCP_AGENCY=<path>` overrides it. For a direct
+command such as `agency watch`, run `~/.config/agency/CurrentVersion/agency`.
