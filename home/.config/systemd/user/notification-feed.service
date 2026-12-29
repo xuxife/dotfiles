@@ -9,7 +9,7 @@ Type=oneshot
 # none of which are on the default systemd user PATH.
 Environment=PATH=%h/.local/bin:%h/.config/agency/CurrentVersion:/home/linuxbrew/.linuxbrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/usr/bin/env python3 -I -B %h/.dotfiles/home/.local/lib/knowledge/feed.py refresh
-# 75 = inbox_cycle.py or another refresh holds the intake lock; the next tick retries.
+# 75 = another refresh holds the intake lock; the next tick retries.
 SuccessExitStatus=75
 TimeoutStartSec=8min
 Nice=10

@@ -59,7 +59,7 @@ journalctl --user -u notification-feed.service -n 20 --no-pager
 
 `feed.py refresh` scans mail first, then Teams mentions, each under its own
 per-source lock (`.mail.lock`, `.teams-mentions.lock` next to the database)
-and a 120-second budget, so a slow Teams backfill or an `inbox_cycle.py` pass
+and a 120-second budget, so a slow Teams backfill
 never starves mail. A source is skipped when another writer holds its lock,
 during its own 429 backoff (5, 10, 20 … 60 minutes) or when it is under two
 minutes old. A source that runs out of budget keeps its checkpoint
@@ -72,6 +72,4 @@ matches on sent time, so hits slightly outside the window are accepted. Windows 
 near-real-time pass; an already settled backlog advances by whole windows.
 Exit 75 means mail was busy and nothing ran; exit 1
 means a scanned source failed. A normal tick is one mail page (30 rows) and
-one Teams search plus one read per new chat (or per new hit in a quiet chat). The Decision Inbox
-(`inbox_cycle.py`) shares the same watermarks, so its hourly pass reads only
-what the timer has not.
+one Teams search plus one read per new chat (or per new hit in a quiet chat).
