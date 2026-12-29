@@ -24,13 +24,12 @@ Allow at least one minute plus margin for backlog and downtime before expiry
 (maximum 30 days). Example shape, with placeholders to replace:
 
 ```json
-{"request_id":"<uuid>","item_id":"hub:followup","run_at":"<UTC>","expires_at":"<UTC>","check":{"kind":"hub-report","file":"followup-YYYY-MM-DD.md"},"completion_criteria":{"max_age_seconds":3600}}
+{"request_id":"<uuid>","item_id":"<stable item id>","run_at":"<UTC>","expires_at":"<UTC>","check":{"kind":"metric","name":"queue-depth"},"completion_criteria":{"max_age_seconds":300,"max_value":0}}
 ```
 
-`hub-report` reads only size and modification time for `triage`, `followup`
-or `consolidation` reports in `~/hub/inbox/`. It does **not** prove coverage.
-For an existing numeric observer, use `{"kind":"metric","name":"queue-depth"}`
-and `{"max_age_seconds":300,"max_value":0}`. The observer must publish a
+Do not schedule `hub-report`: it read report files in `~/hub/inbox/`, which
+was removed on 2026-12-29, so it can only end as source unavailable.
+The `metric` kind reads an existing numeric observer. The observer must publish a
 private `0600` file at `~/.local/state/copilot-canvas/evidence/queue-depth.json`
 with exactly `{"observed_at":"<UTC>","value":0}`. Do not manufacture evidence.
 Only non-sensitive aggregates may opt into `analysis_on_failure:true`: one
