@@ -59,7 +59,7 @@ it (pick actions per item, track status over days), use a canvas.
 The existing canvas for tracked issues is the user-level extension
 `xuxife-issue-tracker` (`~/.copilot/extensions/xuxife-issue-tracker/`, boards
 persisted in `~/.copilot/extension-data/xuxife-issue-tracker/<boardId>.json`;
-the WinterChimes board is `winterchimes-917086037`). Reuse it with a new
+the WinterChimes board is `winterchimes-40991318`). Reuse it with a new
 `boardId` before building a new canvas. Because canvases render only in the
 side panel, still state the key conclusion in the chat.
 
