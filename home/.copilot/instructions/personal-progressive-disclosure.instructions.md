@@ -32,13 +32,25 @@ an *inner loop*, and say so in the first reply when it is not obvious.
   a subagent (`task`; background for long work, worktree for code changes)
   whenever possible. It returns its result to the outer loop, not to the user.
   Open a new chat only when the user will work in it, the work runs for days,
-  or it needs its own workspace. Give that chat one self-contained prompt.
+  or it needs its own workspace. Give that chat one self-contained prompt,
+  starting with `Work item: <url>` when there is one, and add the chat to the
+  item's Chats line (`~/hub/docs/harness.md`).
 
 **Never send messages to another chat or session** (`send_message`,
 `send_remote_message`, steering, queued messages) unless the user approves that
 specific message. Coordinate across sessions through the ADO work item, which
 is the shared record anyone can read. Reading another session with
 `get_session_context` is fine.
+
+**Shared state in `~/hub`.** Every chat on this devbox writes to the same
+record; no chat has to go through the Hub chat. When work here will outlive
+this chat (waiting days, monitoring, a hand-off), add one short row to
+`~/hub/state/tasks.md` and close it when the work ends. When only the user can
+take the next step and they may not see it in this chat, add an item to the Hub
+Inbox (Issue Tracker board `hub-inbox`). When closed work taught something
+reusable, add one dated line to `~/hub/state/journal.md`. Skip all three for
+work that finishes in this chat. Formats and commit rules are in
+`agent-workflow.md` § Shared Hub state.
 
 For integration tasks, **start tool discovery with `amcp search <words>`**, even
 when a runbook or skill names a familiar tool. `amcp inventory [server]` browses
