@@ -240,8 +240,14 @@ then break on the next `go.mod` bump after the lock.
    (412291), 492982 (281162), 493408 (287386). Use queue 12818, authorize queue
    327606 and the service connections and repos (a Permit: ask the user), wait
    out ProductionReadinessCheck, and tag the clone `production` if it extends
-   the Official template. Clones get re-locked eventually; 493408 is disabled
-   again after ARO Billing moved back to 287386.
+   the Official template. Clones get re-locked eventually. After the goms.io
+   allowlist was verified (2026-12-30) the originals 287386, 323658 and 345569
+   are canonical again: 493408 deleted, 488798/489091/492982 disabled. Only
+   Longhaul clone 490237 stays while GC/Longhaul are blocked on ACR
+   `aksdevinfrareadonlyeastus.azurecr.io` (Task 41361875); Bazel
+   `bcr.bazel.build`/`mirror.bazel.build` still violate DefaultDeny (Task 41361874).
+   Validate on a DefaultDeny-locked original and read the Stop log's
+   "Policy violations (not blocked)" list; a Permissive run passing proves little.
 
 Testing goproxyprod (verified 2026-12-30): use a user token,
 `az account get-access-token --resource https://microsoft.onmicrosoft.com/AKSGoProxyMSFT`,
