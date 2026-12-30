@@ -1,48 +1,35 @@
 ---
 keywords: [monitor, watch, poll, wait, long-running, notify on completion, babysit, defer_check, delay task, deferred check, send later, 定时复查, 延后检查, 延迟任务, 到点再查]
-last_verified: 2026-12-24
-sources: [session 5ca96b2c-6ee5-48f1-9955-dc89129b4d6b, xuxife/copilot-canvas README.md and docs/deferred-checks.md]
+last_verified: 2026-12-30
+sources: [~/hub/docs/inbound.md stage 5, ~/hub/state/journal.md 2026-12-30]
 freshness_days: 120
 ---
 
 # Reference: scheduling one check vs. waiting in a live session
 
-## defer_check: delay task / Send Later / 定时复查 after the chat ends
+## Waits that must outlive the chat (delay task / Send Later / 定时复查)
 
-For an authorized **one-time read-only check** that must survive the session,
-use `defer_check --help` on the devbox. This is not Send Later, a message to an
-old chat, an arbitrary command or a recurring Automation. Never turn a source
-message, an old schedule or a model suggestion into consent for a write. Do
-not schedule a chain of self-retries. If the source or criterion is unsupported,
-say so; a future date in a ledger is not a wakeup.
+`defer_check` was retired on 2026-12-30: it never ran a real check, its
+`hub-report` kind read a directory that no longer exists, and its `metric` kind
+had no observer. Do not look for it or rebuild it.
 
-Verify `systemctl --user is-active defer-check.timer` and a matching
-`defer_check list` before promising a wakeup. Pass one JSON object on stdin
-to `defer_check schedule`. Use the stable Item ID, a new UUID per check,
-absolute UTC times with seconds and `Z`, and a meaningful freshness limit.
-Allow at least one minute plus margin for backlog and downtime before expiry
-(maximum 30 days). Example shape, with placeholders to replace:
+The pain it aimed at is still real. Attached async monitoring (next section)
+works only while the session stays alive, and sessions are short-lived: they are
+stopped, cancelled, archived, or lost with the host. A wait that must outlive
+the chat needs a durable record, an executor that is not a session, and a
+channel that reaches the user without one. The design is stage 5 ("state
+watches": PR, build and date sources inside source-watch; Hub Inbox card plus
+Bark; the follow-up is a new session started from the card) in
+`~/hub/docs/inbound.md`. Until it ships, choose by how long the wait is:
 
-```json
-{"request_id":"<uuid>","item_id":"<stable item id>","run_at":"<UTC>","expires_at":"<UTC>","check":{"kind":"metric","name":"queue-depth"},"completion_criteria":{"max_age_seconds":300,"max_value":0}}
-```
-
-Do not schedule `hub-report`: it read report files in `~/hub/inbox/`, which
-was removed on 2026-12-29, so it can only end as source unavailable.
-The `metric` kind reads an existing numeric observer. The observer must publish a
-private `0600` file at `~/.local/state/copilot-canvas/evidence/queue-depth.json`
-with exactly `{"observed_at":"<UTC>","value":0}`. Do not manufacture evidence.
-Only non-sensitive aggregates may opt into `analysis_on_failure:true`: one
-new tool-free CLI turn for a fresh breach, not an autonomous investigation.
-
-Keep the ID and verify with `defer_check get` (`{"id":"<uuid>"}`). If receipt
-is lost, look up the same UUID; do not create another. `scheduled` is not
-execution. Read the final status **and evidence**; missing/stale evidence or an
-interrupted claim is `unknown`, never clearance or an automatic retry. Hub
-Inbox → 延后检查 shows the same history and controls on both clients. CLI
-`cancel` needs `id,revision`; `reschedule` also needs both new timestamps.
-On conflict or uncertain receipt, refresh before acting. Leave `tick` to the
-user service. The underlying item, human approvals and WI remain separate.
+- The session will stay and the wait is short: use the attached script below.
+- Replies in a Teams thread or chat, a mail conversation, or a work item:
+  `source-watch add <ref>` is durable today.
+- Anything else that must outlive the chat: say plainly that nothing will wake
+  anyone, put a ledger row with the date and the exact check, and ask whether a
+  recurring Automation is wanted (it costs an LLM run per tick; Send Later was
+  disabled on this host on 2026-12-30, so one-time automations are unavailable).
+- Never queue a message to an old chat, and never treat a ledger date as a wakeup.
 
 ## Attached monitoring while this session stays live
 

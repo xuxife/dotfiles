@@ -320,10 +320,9 @@
     "定时复查"
    ],
    "pin": [
-    "runbook:async-monitoring-pattern",
-    "tool:defer_check/schedule"
+    "runbook:async-monitoring-pattern"
    ],
-   "note": "For an authorized report/metric check after the chat ends: `defer_check --help` on devbox. A receipt is not completion; never queue a message to an old chat."
+   "note": "`defer_check` was retired 2026-12-30. A wait that must outlive the chat: read the runbook section, use `source-watch add` for replies, never queue a message to an old chat."
   },
   "delay task": {
    "same_as": "defer_check"
