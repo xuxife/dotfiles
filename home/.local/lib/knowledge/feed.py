@@ -21,6 +21,11 @@ starves mail. A source is skipped when another
 writer holds its lock, while its own 429 backoff runs, or when it is newer
 than --min-age. Exit 75 when mail was busy and nothing ran, 1 when a
 scanned source failed; backlog and time-budget are progress, not failure.
+
+After those, refresh runs source-watch (sources.py) under its own lock and a
+90 s budget: the Teams threads/chats, mail conversations and work items that
+chats registered. Its result is the report's `watch` key and never changes the
+exit code; `source-watch status` shows per-source health.
 """
 import argparse
 from contextlib import closing
@@ -210,6 +215,19 @@ def main():
     return 0
 
 
+def watch():
+    """source-watch step: own lock and budget; a failure here never affects the feed."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            import sources
+        finally:
+            sys.path.pop(0)
+        return sources.refresh_locked()
+    except Exception as error:
+        return {"error": f"{type(error).__name__}: {str(error)[:200]}"}
+
+
 def run_refresh(min_age, budget):
     os.umask(0o077)
     try:
@@ -217,9 +235,10 @@ def run_refresh(min_age, budget):
             report = refresh(db, int(time.time()), intake.amcp, min_age, budget)
             report["status"] = status(db, time.time())
     except (OSError, sqlite3.Error, intake.Degraded, ValueError, TypeError, KeyError):
-        print('{"error":"local-state"}')
+        print(json.dumps({"error": "local-state", "watch": watch()}, sort_keys=True))
         return 1
-    print(json.dumps(report, sort_keys=True))
+    report["watch"] = watch()
+    print(json.dumps(report, sort_keys=True, ensure_ascii=False))
     if report["skipped"].get("mail") == "busy" and not report["scanned"]:
         return 75
     return int(any(v not in PROGRESS for v in report["health"].values()))

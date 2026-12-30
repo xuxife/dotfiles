@@ -1,8 +1,8 @@
 ---
 title: Notification feed — one shared, read-only store of mail and Teams notifications
-keywords: [notification feed, feed.py, 最新消息, 最新通知, 通知流, icm 邮件, icm mail, icm notification, ado 通知, ado notification, pr notification, build failed mail, ev2 rollout 通知, rollout notification, stage promotion, approval service, apprsvc, teams mention, @ mention, 429, throttled, throttling, too many requests, graph throttling, poll mail, outlook]
-last_verified: 2026-12-24
-sources: [~/.dotfiles/home/.local/lib/knowledge/feed.py, ~/.dotfiles/home/.local/lib/knowledge/notices.py, ~/.dotfiles/home/.local/lib/knowledge/intake.py, hub session fb7ade70-d70d-4729-97b8-688f83612225 2026-12-24]
+keywords: [notification feed, feed.py, source-watch, watched source, 关注帖子, 最新消息, 最新通知, 通知流, icm 邮件, icm mail, icm notification, ado 通知, ado notification, pr notification, build failed mail, ev2 rollout 通知, rollout notification, stage promotion, approval service, apprsvc, teams mention, @ mention, 429, throttled, throttling, too many requests, graph throttling, poll mail, outlook]
+last_verified: 2026-12-30
+sources: [~/.dotfiles/home/.local/lib/knowledge/feed.py, ~/.dotfiles/home/.local/lib/knowledge/sources.py, ~/.dotfiles/home/.local/lib/knowledge/notices.py, ~/.dotfiles/home/.local/lib/knowledge/intake.py, hub session fb7ade70-d70d-4729-97b8-688f83612225 2026-12-24]
 freshness_days: 60
 ---
 
@@ -73,3 +73,19 @@ near-real-time pass; an already settled backlog advances by whole windows.
 Exit 75 means mail was busy and nothing ran; exit 1
 means a scanned source failed. A normal tick is one mail page (30 rows) and
 one Teams search plus one read per new chat (or per new hit in a quiet chat).
+
+## Watched sources
+
+After mail and Teams mentions, each tick runs source-watch
+(`home/.local/lib/knowledge/sources.py`, CLI `source-watch`) under its own lock
+(`~/.local/state/source-watch/.refresh.lock`) and a 90-second budget. It reads
+only the sources chats registered: Teams channel threads and chats every 5
+minutes through amcp, work items every 30 minutes through `wi-inbound.py`, and
+mail conversations from this feed's local rows (no Graph call). A new message
+from someone else upserts one `watch-*` card on the Hub Inbox; Bark
+(`SOURCE_WATCH_BARK=on|dry|off`) fires only when the user had spoken last or
+was @-mentioned, at most once an hour per source. A failed, throttled or empty
+read is unknown, not quiet: the source keeps its state, backs off 5 to 60
+minutes, and shows the error in `source-watch status`. The step's result is the
+`watch` key of the refresh report and never changes the exit code. A source
+expires after 14 days with no new message and no prompt in any bound chat.

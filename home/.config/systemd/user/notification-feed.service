@@ -1,5 +1,5 @@
 [Unit]
-Description=Refresh the shared read-only notification feed (mail + Teams mentions)
+Description=Refresh the shared read-only notification feed (mail + Teams mentions) and watched sources
 Documentation=file://%h/.dotfiles/home/.copilot/instruction-references/agent-workflow.md
 After=network-online.target
 
