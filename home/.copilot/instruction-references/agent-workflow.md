@@ -2,7 +2,7 @@
 title: How agents work with xuxife on this devbox (reporting, notifications, browser, knowledge audience)
 keywords: [report format, reporting, status report, status table, table, html, html report, canvas, issue tracker, dashboard, mermaid, how to report, 汇报, 汇报格式, 表格, notify, notification, bark, agent-notify, sidestore, telegram, phone push, human action, needs my approval, permit, approval, browser, integrated browser, login, sign in, microsoft.com login, corp login, browser guard, cli over mcp, mcp, helpdesk, carol, who is this for, knowledge audience, security incident, recall, hub, hub inbox, hub-inbox, ledger, tasks.md, journal.md, shared state, 台账, 收件箱, 记到 hub]
 last_verified: 2026-12-30
-sources: [hub session fdd8b037-2b67-4f99-b1c5-3d43a26e540c 2026-12-23, session 7a599e07-a70a-4cf6-b9b1-833a54bad2a8 2026-12-22 (WinterChimes issue-tracker canvas), ~/.copilot/extensions/xuxife-issue-tracker/extension.json]
+sources: [hub session fdd8b037-2b67-4f99-b1c5-3d43a26e540c 2026-12-23, session 7a599e07-a70a-4cf6-b9b1-833a54bad2a8 2026-12-22 (WinterChimes board), xuxife/copilot-canvas extensions/xuxife-hub/extension.json and README.md (Issue Tracker retired into Hub Inbox, bf29bbc, 2026-12-30)]
 freshness_days: 90
 ---
 
@@ -66,11 +66,14 @@ The iOS client (`vscode-agent-ios`) renders `html-preview` but shows
 `vscode-ui` as a plain code block, so when the user is likely on the phone,
 prefer a markdown table or `html-preview`.
 
-The existing canvas for tracked issues is the user-level extension
-`xuxife-issue-tracker` (`~/.copilot/extensions/xuxife-issue-tracker/`, boards
-persisted in `~/.copilot/extension-data/xuxife-issue-tracker/<boardId>.json`;
-the WinterChimes board is `winterchimes-40991318`). Reuse it with a new
-`boardId` before building a new canvas. Because canvases render only in the
+The existing canvas for tracked issues is Hub Inbox (`xuxife-hub-inbox`, from
+the versioned `xuxife-hub` extension in `xuxife/copilot-canvas`). Its
+`get_state`, `upsert_items` and `remove_items` actions take an optional
+`boardId` (default `hub-inbox`; boards persist in
+`~/.copilot/extension-data/xuxife-issue-tracker/<boardId>.json`, a directory
+name kept from the retired Issue Tracker; the WinterChimes board is
+`winterchimes-40991318`). Reuse it with a new `boardId` before building a new
+canvas. Because canvases render only in the
 side panel, still state the key conclusion in the chat.
 
 ## Shared Hub state
@@ -96,12 +99,12 @@ reusable conclusion, newest first, under about 40 lines. The weekly
 consolidation proposes promoting lines to Copilot Memory or a runbook, after
 which they are removed.
 
-The Hub Inbox (Issue Tracker board `hub-inbox`) is the only inbox: anything
-that needs the user's decision and should not depend on their reading one chat
-goes there as an item. Open it with `open_canvas` (canvas
-`xuxife-issue-tracker`, input `{"boardId":"hub-inbox"}`), read `get_state`,
-then `upsert_items` by stable `id`, sending every field you want kept; never
-`replaceAll`. The board is a curated snapshot, not an automatic watch of other
+The Hub Inbox (board `hub-inbox`) is the only inbox: anything that needs the
+user's decision and should not depend on their reading one chat goes there as
+an item. Open it with `open_canvas` (canvas `xuxife-hub-inbox`, no input),
+read `get_state`, then `upsert_items` by stable `id` (`boardId` defaults to
+`hub-inbox`), sending every field you want kept; never `replaceAll`. Writes
+take the Hub write lock; on `conflict`, read again and retry. The board is a curated snapshot, not an automatic watch of other
 sessions. Set `source` and `priority` for grouping/sorting; leave unknown
 priority unspecified. Put original HTTPS links on separate lines in `evidence`
 to show clickable shortcuts. Set `sourceSession` only to a verified canonical

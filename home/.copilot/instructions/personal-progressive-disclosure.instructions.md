@@ -47,7 +47,7 @@ record; no chat has to go through the Hub chat. When work here will outlive
 this chat (waiting days, monitoring, a hand-off), add one short row to
 `~/hub/state/tasks.md` and close it when the work ends. When only the user can
 take the next step and they may not see it in this chat, add an item to the Hub
-Inbox (Issue Tracker board `hub-inbox`). When closed work taught something
+Inbox (canvas `xuxife-hub-inbox`, board `hub-inbox`). When closed work taught something
 reusable, add one dated line to `~/hub/state/journal.md`. Skip all three for
 work that finishes in this chat. Formats and commit rules are in
 `agent-workflow.md` § Shared Hub state.

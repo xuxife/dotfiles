@@ -53,7 +53,7 @@ LABEL = {"teams": "Teams 帖子", "chat": "Teams 聊天", "mail": "邮件", "wi"
 CARD_SOURCE = {"teams": "teams", "chat": "teams", "mail": "outlook", "wi": "ado"}
 WI_URL = "https://msazure.visualstudio.com/CloudNativeCompute/_workitems/edit/"
 HOST_LOGS = HOME / ".vscode-server/data/logs"
-STORAGE = HOME / ".copilot/extensions/xuxife-issue-tracker/storage.mjs"
+BOARDS = HOME / ".copilot/extensions/xuxife-hub/boards.mjs"
 NODE = HOME / ".local/lib/copilot-canvas/node"
 NOTIFY = HOME / ".local/bin/agent-notify"
 
@@ -437,32 +437,29 @@ def card(src, result, chat):
     return item
 
 
-UPSERT = """
-import {pathToFileURL} from 'node:url';
-const {loadBoard, upsertItems} = await import(pathToFileURL(process.env.SOURCE_WATCH_STORAGE).href);
-let input = '';
-for await (const chunk of process.stdin) input += chunk;
-const {board, item, mode} = JSON.parse(input);
-const prev = (await loadBoard(board))?.items.find(i => i.id === item.id);
-if (mode === 'resolve') {
-  if (prev && prev.state !== 'resolved') await upsertItems(board, {items: [{id: item.id, state: 'resolved', status: item.status}]});
-} else {
-  item.resetDecision = true;
-  await upsertItems(board, {items: [item]}, board);
-}
-console.log(JSON.stringify({id: item.id, prev: prev?.state ?? null, mode}));
-"""
+def board_call(operation, body):
+    # The Hub boards CLI takes the shared Hub write lock for every write.
+    out = subprocess.run([str(NODE), str(BOARDS)], timeout=30, capture_output=True, text=True,
+                         input=json.dumps({"operation": operation, "body": body}))
+    try:
+        reply = json.loads(out.stdout)
+    except ValueError:
+        reply = {}
+    if out.returncode or reply.get("status") != 200:
+        raise RuntimeError(f"board {operation} failed: {reply.get('code') or out.stderr.strip()[-300:] or 'no reply'}")
+    return reply["result"]
 
 
 def upsert(item, mode="upsert"):
     board = os.environ.get("SOURCE_WATCH_BOARD", "hub-inbox")
-    env = dict(os.environ, SOURCE_WATCH_STORAGE=str(STORAGE))
-    out = subprocess.run([str(NODE), "--input-type=module", "-e", UPSERT], env=env, timeout=30,
-                         input=json.dumps({"board": board, "item": item, "mode": mode}),
-                         capture_output=True, text=True)
-    if out.returncode:
-        raise RuntimeError(out.stderr.strip()[-300:] or "upsert failed")
-    return json.loads(out.stdout)
+    prev = next((i for i in board_call("board", {"boardId": board})["items"] if i["id"] == item["id"]), None)
+    if mode == "resolve":
+        if prev and prev["state"] != "resolved":
+            board_call("upsert", {"boardId": board, "items": [
+                {"id": item["id"], "state": "resolved", "status": item["status"]}]})
+    else:
+        board_call("upsert", {"boardId": board, "items": [{**item, "resetDecision": True}]})
+    return {"id": item["id"], "prev": prev["state"] if prev else None, "mode": mode}
 
 
 def bark(local, message):

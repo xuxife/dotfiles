@@ -163,5 +163,20 @@ class InjectionTest(StateCase):
         self.assertEqual(self.db.execute("SELECT seen FROM bindings").fetchone()[0], 5)
 
 
+@unittest.skipUnless(sources.BOARDS.exists() and sources.NODE.exists(), "needs the installed Hub boards CLI")
+class BoardTest(unittest.TestCase):
+    def test_cards_go_through_the_hub_cli(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).parent) as home, \
+                patch.dict(os.environ, {"COPILOT_HOME": home, "SOURCE_WATCH_BOARD": "watch-test"}):
+            card = {"id": "src-1", "issue": "Reply", "state": "action-needed", "recommendedActions": []}
+            self.assertIsNone(sources.upsert(card)["prev"])
+            self.assertEqual(sources.upsert({"id": "src-1", "status": "done"}, "resolve")["prev"], "action-needed")
+            self.assertEqual(sources.upsert({"id": "src-1", "status": "again"}, "resolve")["prev"], "resolved")
+            board = sources.board_call("board", {"boardId": "watch-test"})
+            self.assertEqual([(i["state"], i["status"]) for i in board["items"]], [("resolved", "done")])
+            with self.assertRaisesRegex(RuntimeError, "invalid"):
+                sources.upsert({"id": "bad/id", "issue": "x"})
+
+
 if __name__ == "__main__":
     unittest.main()
