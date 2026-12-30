@@ -86,8 +86,10 @@ Tasks and Journal.
 `state/tasks.md` lists threads that outlive their chat, in two tables:
 `# Open threads` (`| Item | Where | Status | Next check |`) and
 `# Recently closed` (`| Item | Closed | Outcome |`). The canvas parses them and
-shows an error on any drift, so keep the columns and one row per line. Keep a
-row to about 200 characters: link the chat (a canonical
+shows an error on any drift, so keep the columns and one row per line. A row
+you add or change must stay under 350 visible characters (link targets do not
+count) and the open table under 25 rows: the `~/hub` pre-commit hook rejects the
+commit otherwise, so write the current state, not a log. Link the chat (a canonical
 `agent-host-session://` link from session metadata) and the work item, and
 leave history to the work item or git. Whoever finishes the work moves the row
 to "Recently closed" with a one-line outcome and removes that task's artifacts
