@@ -43,6 +43,8 @@ Servers handled directly (not proxied through `agency mcp`):
               drives it one-shot instead of leaving it resident. Defaults to
               Test,Prod with Prod as the default endpoint; see ev2_call.
               `amcp ev2-rollout ...` walks a ring-based Managed SDP rollout.
+  opengym     Personal openGym workout tracker (gym.xuxife.dev): routines,
+              workouts, bodyweight, 1RM. Bearer token from ~/.config/opengym/token.
 """
 import os, re, sys, json, glob, shutil, subprocess, threading, time
 import argparse, base64, fcntl, hashlib, secrets, shlex, socket, tempfile, textwrap
@@ -1098,6 +1100,26 @@ def eagleai_call(tool, args):
     cache["eagleai"] = {"url": EAGLEAI_URL, "scope": scope, "client_id": win_client}
     _save_header_cache(cache)
     return http_mcp_call(EAGLEAI_URL, tok, tool, args)
+
+
+# ---------------------------------------------------------------------------
+# Native `opengym` server (personal workout tracker at gym.xuxife.dev).
+# Plain MCP streamable-HTTP with a long-lived `ogt_` token minted in the app
+# (Settings -> MCP); the token's scopes decide which tools are listed.
+# ---------------------------------------------------------------------------
+OPENGYM_URL = "https://gym.xuxife.dev/mcp"
+OPENGYM_TOKEN_FILE = os.path.expanduser("~/.config/opengym/token")
+
+
+def opengym_call(tool, args):
+    try:
+        tok = Path(OPENGYM_TOKEN_FILE).read_text().strip()
+    except OSError:
+        tok = ""
+    if not tok:
+        return {"error": "token-missing", "server": "opengym",
+                "hint": f"create a token in openGym settings and save it to {OPENGYM_TOKEN_FILE} (0600)"}
+    return http_mcp_call(OPENGYM_URL, tok, tool, args)
 
 
 # -------------------------------------------------------------------
@@ -2286,6 +2308,7 @@ SERVER_HINTS = {
     "asi": "Azure Service Insights ASI saved pages queries dashboards",
     "datapedia": "DataDoctor Datapedia Kusto table catalog schema",
     "eagleai": "Azure networking diagnostics ExpressRoute vnet NSG",
+    "opengym": "openGym gym workout fitness routines training bodyweight",
     "privacy-review": "Privacy Manager annual privacy questionnaire",
     "s360-compliance": "GDPR S360 compliance manifest tagging",
     "icm": "IcM incidents live-site on-call",
@@ -2294,6 +2317,10 @@ SERVER_HINTS = {
     **{name: spec["desc"] for name, spec in DNX_SERVERS.items()},
 }
 ACCESS_OVERRIDES = {
+    ("opengym", "estimate_1rm"): "read",
+    ("opengym", "muscle_balance"): "read",
+    ("opengym", "preview_session"): "read",
+    ("opengym", "get_week_plan"): "read",
     ("ado", "advsec_alerts"): "read",
     ("ado", "repo_branch"): "read",
     ("ado", "repo_file"): "read",
@@ -2347,7 +2374,7 @@ def dispatch_tool(name, tool, args, extra):
         return asi_call(tool, args, extra)
     if name in DNX_SERVERS:
         return ev2_call(tool, args) if name == "ev2" else dnx_call(name, tool, args)
-    native = {"datapedia": datapedia_call, "eagleai": eagleai_call,
+    native = {"datapedia": datapedia_call, "eagleai": eagleai_call, "opengym": opengym_call,
               "privacy-review": privacy_review_call, "s360-compliance": s360_compliance_call}
     if name in native:
         return native[name](tool, args)
