@@ -467,7 +467,7 @@
    "pin": [
     "runbook:agent-workflow"
    ],
-   "note": "Report format scales with information volume: reply markdown/mermaid → static HTML in session files/ → canvas (reuse xuxife-issue-tracker) when the user must act on many items."
+   "note": "Report format scales with information volume: reply markdown/mermaid/vscode-ui → html-preview block (static HTML file only if it must outlive the chat) → canvas when the user must act on many items; Chat Cards only for form round-trips; iOS shows vscode-ui as code."
   },
   "汇报": {
    "same_as": "report format"

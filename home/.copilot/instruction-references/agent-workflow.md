@@ -1,7 +1,7 @@
 ---
 title: How agents work with xuxife on this devbox (reporting, notifications, browser, knowledge audience)
 keywords: [report format, reporting, status report, status table, table, html, html report, canvas, issue tracker, dashboard, mermaid, how to report, 汇报, 汇报格式, 表格, notify, notification, bark, agent-notify, sidestore, telegram, phone push, human action, needs my approval, permit, approval, browser, integrated browser, login, sign in, microsoft.com login, corp login, browser guard, cli over mcp, mcp, helpdesk, carol, who is this for, knowledge audience, security incident, recall, hub, hub inbox, hub-inbox, ledger, tasks.md, journal.md, shared state, 台账, 收件箱, 记到 hub]
-last_verified: 2026-12-23
+last_verified: 2026-12-30
 sources: [hub session fdd8b037-2b67-4f99-b1c5-3d43a26e540c 2026-12-23, session 7a599e07-a70a-4cf6-b9b1-833a54bad2a8 2026-12-22 (WinterChimes issue-tracker canvas), ~/.copilot/extensions/xuxife-issue-tracker/extension.json]
 freshness_days: 90
 ---
@@ -50,11 +50,21 @@ a change. A candidate is not policy, a permission, or evidence of success.
 ## Reporting: scale the format to the amount of information
 
 Pick the lightest format that carries the information. A few facts or a short
-status go straight into the reply as prose, a markdown table, or a small
-Mermaid diagram. When there is more than fits comfortably in a reply (many rows,
-several diagrams, a walkthrough), write a static HTML file in the session
-`files/` folder and link it. When there is a lot and the user needs to act on
-it (pick actions per item, track status over days), use a canvas.
+status go straight into the reply as prose, a markdown table, a small Mermaid
+diagram, or a ` ```vscode-ui ` block (metrics, small tables, bar charts,
+disclosures; see the built-in `vscode-ui` skill). When there is more than fits
+comfortably in a reply (many rows, several diagrams, a walkthrough), put a
+self-contained ` ```html-preview ` block in the reply (built-in `html-preview`
+skill: no scripts or forms, under 64,000 characters, split long reports). Write
+a static HTML file in the session `files/` folder only when the report must
+outlive the chat. When there is a lot and the user needs to act on it (pick
+actions per item, track status over days), use a canvas. The Chat Cards canvas
+sits apart from the reply and needs every conclusion written twice; use it only
+when a form must send the user's choice back as the next prompt.
+
+The iOS client (`vscode-agent-ios`) renders `html-preview` but shows
+`vscode-ui` as a plain code block, so when the user is likely on the phone,
+prefer a markdown table or `html-preview`.
 
 The existing canvas for tracked issues is the user-level extension
 `xuxife-issue-tracker` (`~/.copilot/extensions/xuxife-issue-tracker/`, boards
