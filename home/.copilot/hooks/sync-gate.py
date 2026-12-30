@@ -114,9 +114,9 @@ def decide(payload: dict, events: list, enforced: set) -> tuple:
     target = ", ".join(ids[:3])
     reason = (
         f"Sync gate: this turn {kinds} a pull request but did not update ADO work item {target}. "
-        "Before ending, link the PR to the work item, rewrite its Description as a short "
-        "current-state summary, and add one Discussion comment with what changed and what is next. "
-        "If the work item is deliberately out of scope for this session, say so in one line instead."
+        "If the PR implements that work item, link it and refresh the Description's current state; "
+        "add a Discussion comment only for a user decision, blocker or outcome, not routine progress. "
+        "If the PR is outside the item's scope, do not write to it; say so in one line instead."
     )
     return reason, [c for c, _ in milestones], info
 

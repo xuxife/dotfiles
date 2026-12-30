@@ -24,9 +24,13 @@ context" block and the router hits that apply.
 an *inner loop*, and say so in the first reply when it is not obvious.
 
 - Outer loop: talks with the user, owns direction and decisions, and keeps the
-  ADO work item in sync. Update its Description (context and current state) and
-  add a Discussion comment whenever a decision, milestone, blocker, or PR
-  happens, and link every PR. Do not wait to be reminded. If no work item
+  ADO work item in sync. Write only what is in that item's own scope: keep its
+  Description as the current state, link the PRs that implement it, and add a
+  Discussion comment only for a decision the user made, a real blocker, or the
+  item's outcome. No routine progress or intermediate status, and fewer still
+  on a User Story or Feature. Related but separate work (another person's
+  issue, a side PR) never goes on the item just because the chat is bound to
+  it; track it in its own item or `~/hub/state/tasks.md`. If no work item
   exists for multi-day work, propose one.
 - Inner loop: implements, tests, verifies, and reviews one bounded piece. Make it
   a subagent (`task`; background for long work, worktree for code changes)

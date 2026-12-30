@@ -182,7 +182,8 @@ def work_items(session: str, prompt: str, payload: dict) -> tuple:
     if not out:
         return ids, []
     header = ("Bound ADO work item update (auto-injected; Description = current status, Discussion = history). "
-              "Take teammates' new comments into account; keep the work item in sync when you reach a milestone.")
+              "Take teammates' new comments into account. Write to it only for its own scope: "
+              "user decisions, blockers and outcomes; no routine progress, no unrelated work.")
     return ids, [header] + out
 
 

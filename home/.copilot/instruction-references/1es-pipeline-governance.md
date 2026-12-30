@@ -231,8 +231,10 @@ then break on the next `go.mod` bump after the lock.
 2. **Ask 1ES for an exception.** Endpoint vetting needs the endpoint owner as
    sponsor; the Bazel PKIX case is fixed by adding the definition to
    `SetUpHttpProxyInLinux` SelectiveDisable; an S360 exception goes through
-   leadership. David Wright agreed to allowlist `goproxyprod.goms.io` and
-   `go.goms.io` once every region was compliant (tracked in US 41165236).
+   leadership. David Wright allowlisted `go.goms.io` and `goproxyprod.goms.io`
+   for every policy, DefaultDeny included (NetworkIsolationConfigs PR 987688,
+   merged 2026-12-22: rule "Global: goproxy.devpackages.microsoft.io" →
+   endpoint `goms.io` in `NetIso.Shared.json`; US 41165236).
 3. **Stopgap: a permissive clone.** A new definition starts Permissive under
    StartRight. Clones made: 488798 (of 345569), 489091 (323658), 490237
    (412291), 492982 (281162), 493408 (287386). Use queue 12818, authorize queue
@@ -240,6 +242,15 @@ then break on the next `go.mod` bump after the lock.
    out ProductionReadinessCheck, and tag the clone `production` if it extends
    the Official template. Clones get re-locked eventually; 493408 is disabled
    again after ARO Billing moved back to 287386.
+
+Testing goproxyprod (verified 2026-12-30): use a user token,
+`az account get-access-token --resource https://microsoft.onmicrosoft.com/AKSGoProxyMSFT`,
+as the basic-auth password (`curl -u "x:$TOK" https://goproxyprod.goms.io/...`).
+The `x-aks-goproxy-upstream` response header shows `cfs` or `athens`. az CLI
+cannot get a CFS token (AADSTS65001), so test CFS from inside a
+`goproxy-api-2-0` pod with its mounted token. Proxy errors (`goproxy: cfs upstream request failed`) are logged in Kusto
+`aksdevinfragbprod.westus2` / `AKSDevInfra` / `AKSDevInfraGoProxy`
+(`log has "upstream request for"`; see session 45651faf).
 
 Untested idea for Bazel: `--host_jvm_args=-Djavax.net.ssl.trustStore=/etc/1es-network-isolation/proxy-cacerts.jks`.
 
