@@ -28,6 +28,17 @@ LINKS=(
 # other sources, so never replace the whole directory.
 LINKS+=(
   "home/.agents/skills/recall:$HOME/.agents/skills/recall"
+  # VS Code Agents built-in skills for sessions with no VS Code client attached;
+  # see home/.copilot/instruction-references/vscode-builtin-skills.md.
+  "home/.agents/skills/vscode-ui:$HOME/.agents/skills/vscode-ui"
+  "home/.agents/skills/html-preview:$HOME/.agents/skills/html-preview"
+  "home/.agents/skills/commit:$HOME/.agents/skills/commit"
+  "home/.agents/skills/create-pr:$HOME/.agents/skills/create-pr"
+  "home/.agents/skills/create-draft-pr:$HOME/.agents/skills/create-draft-pr"
+  "home/.agents/skills/update-pr:$HOME/.agents/skills/update-pr"
+  "home/.agents/skills/sync:$HOME/.agents/skills/sync"
+  "home/.agents/skills/sync-upstream:$HOME/.agents/skills/sync-upstream"
+  "home/.agents/skills/update-skills:$HOME/.agents/skills/update-skills"
 )
 
 link_one() {

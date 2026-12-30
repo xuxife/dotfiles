@@ -19,8 +19,11 @@ append an entry to the `LINKS` array in `scripts/link.sh`** (format:
 script's interface changes.
 
 Personal agent skills under `home/.agents/skills/<name>` are linked one by one
-to `$HOME/.agents/skills/<name>` (currently `recall`); do not link the whole
-`~/.agents/skills` directory, which also holds skills from other sources.
+to `$HOME/.agents/skills/<name>` (currently `recall` and the vendored VS Code
+Agents built-in skills described in
+`home/.copilot/instruction-references/vscode-builtin-skills.md`); do not link
+the whole `~/.agents/skills` directory, which also holds skills from other
+sources.
 
 The knowledge router (`home/.local/lib/knowledge/`, exposed as `amcp find`) is
 injected into every Copilot prompt by `home/.copilot/hooks/knowledge-router.sh`,
