@@ -180,17 +180,22 @@ the sync reports `outside shallow window`; recover with
 | `AirSIM` | GitHub `kai-wu-cortex` | `main` | Third-party: Android-as-cellular-endpoint calling/SMS for iPhone + Apple Watch. Reading only. |
 | `GestaltX` | GitHub `huami1314` | `main` | Third-party: MobileGestalt editor for iPhone/iPad. Reading only. |
 
-## Known layout debt (cleanup pending, 2026-12-30)
+## Layout cleanup (2026-12-30)
 
-These directories predate or break the rules above. Don't copy their pattern. They
-are left in place until each move is confirmed, because other sessions may still use
-them:
+Old worktree paths were moved with `git worktree move`. A session that still
+refers to an old path should use the new one:
 
-- Worktrees outside `<name>.worktrees/`: `aks-rp-wt-*`, `aks-rp-wt/`,
-  `sreagent-teams-bot-wt-*`; empty `aks-rp-worktrees/` and `worktrees/`.
-- Main clones on a feature branch (autopull skips them): `aro-quotaizer`,
-  `fleet-workload`, `fleet-networking`. For these, check `git -C <repo> status -sb`
-  before trusting the main clone as "latest".
-- `azuredevops` is a duplicate clone of `esme-permissions` (detached HEAD); use
-  `esme-permissions`.
-- `invest.worktrees`, `prometheus-extensions.worktrees` have no main clone.
+- `~/repo/aks-rp-wt/<topic>` → `~/repo/aks-rp.worktrees/<topic>`;
+  `~/repo/aks-rp-wt-<topic>` → `~/repo/aks-rp.worktrees/<topic>`.
+- `~/repo/sreagent-teams-bot-wt-<topic>` → `~/repo/sreagent-teams-bot.worktrees/<topic>`.
+- The feature branches that were checked out in the main clones of `aro-quotaizer`,
+  `fleet-workload`, and `fleet-networking` now live in `<name>.worktrees/<topic>`; the
+  main clones are back on `main`. `fleet-workload`'s `sync-from-kubernetes.sh` always
+  shows as modified, because the committed file has CRLF while `.gitattributes` says
+  `eol=lf`. That is line-ending noise, not work.
+- The duplicate `azuredevops` clone (same remote as `esme-permissions`) was parked
+  whole at `~/repo-parked/azuredevops/20261230T034208Z-duplicate-clone` because it
+  holds five local-only `xuxife/*` branches; its `.INFO` file explains how to restore them.
+
+Remaining debt: `invest.worktrees` (empty) and `prometheus-extensions.worktrees` have
+no main clone.
