@@ -94,6 +94,11 @@ Safety-critical rules stay always active:
 - On this devbox, use normal interactive browser login for `az login`; never use
   `--use-device-code`.
 - Never pass a Managed SDP `wait_*` below `PT1M`.
+- Every repo used more than once has a main clone at `~/repo/<name>`, kept on
+  the latest default branch. Investigations read the main clone directly; any
+  edit, commit or branch switch happens only in a worktree at
+  `~/repo/<name>.worktrees/<topic>`, never in the main clone. `repo-index.md`
+  says what each repo is for; add a row when you clone a new one.
 - Main clones under `~/repo/<name>` are auto-synced hourly; uncommitted work idle
   for 24h is moved to `~/repo-parked/<name>/<UTC-timestamp>/` (`files/`,
   `tracked.patch`, `INFO` with restore steps). If edits or untracked files you

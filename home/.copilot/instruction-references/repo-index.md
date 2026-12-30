@@ -1,7 +1,7 @@
 ---
-keywords: [repo layout, clone, worktree, which repo, ~/repo, aks-rp clone, partial clone, lazy fetch]
-last_verified: 2026-11-26
-verified_by: file last edited (baseline 2026-12-22)
+keywords: [repo layout, clone, worktree, which repo, ~/repo, aks-rp clone, partial clone, lazy fetch, investigation, main clone, what is this repo]
+last_verified: 2026-12-30
+verified_by: listed every clone under ~/repo, read each README/AGENTS.md, checked repo-autopull.timer (2026-12-30)
 freshness_days: 90
 ---
 
@@ -16,10 +16,26 @@ All my clones live flat under `~/repo`. Two kinds of entries, always paired:
 
 Rules:
 
-- **Never do feature work in the main clone** — it is kept on the default branch
-  and hard-reset to `origin` hourly (see below). Create a worktree instead.
-- Worktrees go in the **sibling** `~/repo/<name>.worktrees/` directory. The older
-  in-repo `~/repo/<name>/.worktrees/` convention is retired — don't recreate it.
+- **Any repo I use more than once gets a main clone at `~/repo/<name>`** (named
+  after the remote repo). Don't clone into `/tmp`, the session folder, or a second
+  directory for the same remote. The autopull timer below `scan`s `~/repo`, so a new
+  clone is kept on the latest default branch with no extra setup. Add a row to the
+  index below when you clone something new.
+- **Investigation uses the main clone; development uses a worktree.** Reading code,
+  `rg`, `git log`/`blame`/`show`, and read-only tools run directly in
+  `~/repo/<name>` (`git -C ~/repo/<name> fetch` first if you need minutes-fresh
+  `origin`). As soon as the task will edit files, commit, or switch branches,
+  create a worktree:
+  `git -C ~/repo/<name> worktree add ~/repo/<name>.worktrees/<topic> -b xuxife/yy/mm/dd/<feature> origin/<default>`.
+- **Never do feature work in the main clone.** Never edit files in it, commit to
+  it, or check out another branch there. It is kept on the default branch and
+  fast-forwarded to `origin` hourly (see below). Local commits or a feature
+  branch there make autopull skip the repo, so it silently goes stale for every
+  other session.
+- Worktrees go **only** in the sibling `~/repo/<name>.worktrees/<topic>` directory.
+  Don't use `~/repo/<name>-wt-*`, `~/repo/<name>-wt/`, `~/repo/<name>-worktrees/`,
+  `~/repo/worktrees/`, or the retired in-repo `~/repo/<name>/.worktrees/`. Remove a
+  worktree with `git worktree remove` once its branch is merged.
 - Worktree branch names follow `xuxife/yy/mm/dd/<feature>`; agent-created ones use
   `agents/<topic>`.
 - **Never run `git fetch <remote> <bare-commit-sha>` or probe an unverified
@@ -97,6 +113,20 @@ the sync reports `outside shallow window`; recover with
 | `aks-rp` | ADO `CloudNativeCompute` | `master` | **The monorepo.** AKS resource provider + E2E (`test/e2ev3`), deployer charts, and `devinfraservices/` (the dev-infra services + their `openspec`/`GLOSSARY` docs, absorbed from the retired `aks-devinfra` repo). Bazel via `./hack/aksbuilder.sh`. By far the largest (~17G, plus worktrees). |
 | `aks-rp-alerts` | ADO `CloudNativeCompute` | `master` | adx-mon alerts + Kusto views for AKS components. Alerts in `charts/rp-alerts/templates`, views in `charts/rp-views/templates`. |
 | `aks-region-config` | ADO `CloudNativeCompute` | `master` | Go service/config for AKS region + cloud environment definitions. |
+| `Compute-ContainerServices-GenevaActions` | ADO `One` | `master` | AKS **Geneva Actions** (operator actions run through Geneva) + EV2. Read `AGENTS.md` for the Key Vault ownership rules before touching certs. |
+| `fleet-workload` | ADO `CloudNativeCompute` | `main` | Fleet's custom `kube-controller-manager` build (only the Deployment/DaemonSet controllers, scoped namespaces). |
+| `fleet-networking` | GitHub `Azure` | `main` | Fleet multi-cluster networking: export a service from one cluster, multi-cluster services across member clusters. |
+| `aro-quotaizer` | ADO `AzureRedHatOpenShift` | `main` | ARO **Quotaizer**: automated quota management service that allocates group quota to subscriptions and requests group-quota increases. |
+
+### AKS sandbox / AI runtime / extensions
+| Repo | Host | Default | What it is |
+| --- | --- | --- | --- |
+| `agent-sandbox-extension` | ADO `CloudNativeCompute` | `main` | AKS **Agent Sandbox** cluster extension: Helm chart (`charts/agent-sandbox-aks`) + Extension Manager registration. |
+| `aks-sandbox-demo` | ADO `CloudNativeCompute` | `main` | Secure Sandbox Runtime on AKS: CLI quickstart, user/operator guides, docs index. |
+| `pod-snapshot-restore-extension` | ADO `CloudNativeCompute` | `main` | **Pod Snapshot Restore (PSR)**: whole-pod snapshot/restore for Kata + Cloud Hypervisor and Managed VN2 sandboxes, shipped as an AKS core cluster extension. Pre-preview. |
+| `aks-ai-runtime` | ADO `CloudNativeCompute` | `main` | AKS AI Runtime: AKS forks of the Kueue/KubeRay Helm charts (`microsoft.kueue`/`microsoft.kuberay` extensions) + the managed Kueue extension controller. Migrated from GitHub 2026-08. |
+| `aks-agentic-workflows` | ADO `CloudNativeCompute` | `main` | Declarative deployment repo for AKS team agentic workflows on **Turn**: `Environment` declarations (via `aks-sandbox-operator`), governed resources, team apps. |
+| `aks-dovetail` | ADO `CloudNativeCompute` | `main` | AKS packaging/deployment wrapper for upstream Dovetail: snapshots upstream revisions, builds the images for AKS ACR, emits infra-deployer components for `dt-*` underlays. |
 
 ### E2E / dev infra
 | Repo | Host | Default | What it is |
@@ -107,6 +137,9 @@ the sync reports `outside shallow window`; recover with
 | `aksiknife` | ADO `CloudNativeCompute` | `master` | AKS Infra tooling: `aksiknife` (create/upgrade underlays + infra-api clusters), `aks-prod-tools`, deployer, DRI helpers. |
 | `aks-infra-deployer` | ADO `CloudNativeCompute` | `master` | Go deployer executable + EV2 assets for infra services. |
 | `aks-infra-mage` | ADO `CloudNativeCompute` | `master` | `go.goms.io/aks/inframage/ci` — shared golang/mage build automation (replaced aks-ci). |
+| `aks-infra-pipeline` | ADO `CloudNativeCompute` | `master` | Generator for EV2 artifacts + ADO release pipelines for components released with `aks-infra-deployer`. |
+| `aks-managed-dalec` | ADO `CloudNativeCompute` | `main` | **Managed DALEC**: automated build/test/sign/publish pipeline for AKS container images and packages; partners onboard with `onboard.yml` + specfile. |
+| `coerce` | ADO `CloudNativeCompute` | `main` | Plugins/workstreams built on the `coercion` workflow framework for safe, reportable multi-step automation. |
 
 ### Build systems
 | Repo | Host | Default | What it is |
@@ -123,6 +156,10 @@ the sync reports `outside shallow window`; recover with
 | `aks-wiki` | ADO `CloudNativeCompute` | **`wikiMaster`** | The **team wiki** — the `CloudNativeCompute.wiki` repo behind `_wiki/wikis/CloudNativeCompute.wiki`. Shallow clone (`--depth 50`); ~31k pages. Edit via a worktree + PR. |
 | `pp-wiki` | ADO `CloudNativeCompute/personalplayground` | `main` | **Personal wiki.** Notes filed per alias (mine: `Xingfei-Xu`). Shallow clone. Broadly useful docs get promoted to `aks-wiki`. |
 | `ostc-sfi` | GitHub `azure-management-and-platforms` | `main` | SFI tracker: S360 action items for `OSTC_SubscriptionContainer`, `yudian_team`, `huishao_team`. |
+| `aks-handbook` | GHE `msft.ghe.com/azure-cloud-native` | `main` | AKS team handbook (mdBook): `prd/`, `rfd/`, `decisions/`, `design/`, `lrb/`, `communication/`, retirements and breaking changes. Use the `xingfeixu` GHE account. |
+| `sreagent-teams-bot` | ADO `CloudNativeCompute` | `main` | Microsoft Teams bot that bridges chat messages to an Azure **SRE Agent**. |
+| `esme-permissions` | ADO `esme/permissions` (repo `azuredevops`) | `main` | Production YAML for the **1ES Permission Service** (EngTenant access policies, `policies/EngTenant/`). Permission changes are security-sensitive: get explicit approval first. |
+| `azure-devops-copilot-plugin` | GitHub `microsoft` | `main` | Azure DevOps plugin for the GitHub Copilot app (My Work, PRs, work items). Preview. |
 | `copilot-canvas` | GitHub `xuxife` (private) | `main` | Canvas-centric personal agent app built on Copilot (Agent Host / AHP canvases, short hidden sessions, Mac + iOS). Started 2026-12-24; design and upstream research under `docs/`. |
 | `vscode-agent-ios` | GitHub `xuxife` (private) | `main` | Native SwiftUI iOS client for remote Agent Hosts, plus Go `tools/agent-notify`. Since 2026-12-28 develop on the devbox (worktrees here, push branches); the Mac (`~/repo/vscode-agent-ios`) only does Apple-only steps: `swift test` (PoCCore imports Security/Network/CryptoKit), xcodebuild, simulator, Release IPA, phone install. Every pushed branch runs `.github/workflows/mac-ci.yml` on self-hosted runner `xuxife-macbook` (`make test`, `make build`, agent-notify `go test`); read results with `gh run list/view -R xuxife/vscode-agent-ios` as `xuxife`. Release and device steps go to a Mac Agent Host remote session (`create_remote_session`), not SSH. Read the repo's `AGENTS.md` first. |
 
@@ -133,3 +170,27 @@ the sync reports `outside shallow window`; recover with
 | `go-workflow` | GitHub `Azure` | `main` | Go DAG workflow library (retry/timeout/conditions/interceptors). |
 | `Networking-Aquarius` | ADO `One` | `master` | Azure networking service repo (CNI / CNS / DNC packaging, metrics, monitors). |
 | `devbox` | GitHub `xuxife` | `main` | This devbox itself: bicep for the Ubuntu VM + Tailscale + `bootstrap/bootstrap.sh`. |
+| `vscode` | GitHub `microsoft` | `main` | Code - OSS (VS Code) source. Reference for Agents window / Copilot SDK / canvas behavior; read `AGENTS.md` first. |
+| `dsh-superagent-prototype` | GitHub `deepseek-ai` | `main` | DeepSeek research prototype of a proactive repo-level coding agent ("super-agent"). Reference reading only. |
+
+### Personal / non-work
+| Repo | Host | Default | What it is |
+| --- | --- | --- | --- |
+| `finance` | GitHub `xuxife` (private) | `main` | Personal finance workspace (`tax/`, `invest/`, `house/`, `research/`). Uses the `xuxife` credential helper above. |
+| `AirSIM` | GitHub `kai-wu-cortex` | `main` | Third-party: Android-as-cellular-endpoint calling/SMS for iPhone + Apple Watch. Reading only. |
+| `GestaltX` | GitHub `huami1314` | `main` | Third-party: MobileGestalt editor for iPhone/iPad. Reading only. |
+
+## Known layout debt (cleanup pending, 2026-12-30)
+
+These directories predate or break the rules above. Don't copy their pattern. They
+are left in place until each move is confirmed, because other sessions may still use
+them:
+
+- Worktrees outside `<name>.worktrees/`: `aks-rp-wt-*`, `aks-rp-wt/`,
+  `sreagent-teams-bot-wt-*`; empty `aks-rp-worktrees/` and `worktrees/`.
+- Main clones on a feature branch (autopull skips them): `aro-quotaizer`,
+  `fleet-workload`, `fleet-networking`. For these, check `git -C <repo> status -sb`
+  before trusting the main clone as "latest".
+- `azuredevops` is a duplicate clone of `esme-permissions` (detached HEAD); use
+  `esme-permissions`.
+- `invest.worktrees`, `prometheus-extensions.worktrees` have no main clone.
