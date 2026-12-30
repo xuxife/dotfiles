@@ -9,8 +9,13 @@ when the cache is older than TTL it starts a detached refresh (`--refresh <id>`)
 so the prompt never waits on ADO. The first injection per item shows the status
 and the newest comment; later ones show only what changed.
 
+It also runs source-watch (~/.local/lib/knowledge/sources.py) for the prompt:
+Teams/WI links and `mail:<conversationId>` refs in it are registered as watched
+sources of this session, the session's bound sources are marked active, and
+their unseen new messages are injected once. Local SQLite only, no network.
+
 Fails open: any error -> no output, exit 0. Subagents are skipped.
-Set COPILOT_WI_INBOUND=off to disable.
+Set COPILOT_WI_INBOUND=off to disable both parts, SOURCE_WATCH=off for the second.
 """
 import hashlib
 import html
@@ -33,6 +38,7 @@ MAX_ITEMS = 2
 MAX_COMMENTS = 3
 BIND_REF = re.compile(r"_workitems/edit/(\d{6,})", re.I)
 ORG_URL = "https://msazure.visualstudio.com/CloudNativeCompute/_workitems/edit/"
+KNOWLEDGE = os.path.join(HERE, "..", "..", ".local", "lib", "knowledge")
 
 _spec = importlib.util.spec_from_file_location("sync_gate", os.path.join(HERE, "sync-gate.py"))
 gate = importlib.util.module_from_spec(_spec)
@@ -155,21 +161,13 @@ def refresh(wid: str) -> None:
     })
 
 
-def main() -> None:
-    if os.environ.get("COPILOT_WI_INBOUND", "on") == "off":
-        return
-    payload = json.loads(sys.stdin.read() or "{}")
-    if payload.get("parentAgentId") or payload.get("parent_agent_id"):
-        return
-    session = payload.get("sessionId") or payload.get("session_id")
-    if not session:
-        return
+def work_items(session: str, prompt: str, payload: dict) -> tuple:
     path = payload.get("transcriptPath") or payload.get("transcript_path") or os.path.expanduser(
         f"~/.copilot/session-state/{session}/events.jsonl")
     events = gate.load_events(path) if os.path.exists(path) else []
-    ids = bound_ids(str(payload.get("prompt") or ""), events)
+    ids = bound_ids(prompt, events)
     if not ids:
-        return
+        return ids, []
     seen_file = os.path.join(STATE_DIR, "sessions", f"{session}.json")
     seen = read_json(seen_file, {})
     out = []
@@ -181,10 +179,47 @@ def main() -> None:
             lines, seen[wid] = render(wid, cache, seen.get(wid, {}))
             out += lines
     write_json(seen_file, seen)
-    if out:
-        header = ("Bound ADO work item update (auto-injected; Description = current status, Discussion = history). "
-                  "Take teammates' new comments into account; keep the work item in sync when you reach a milestone.")
-        print(json.dumps({"additionalContext": header + "\n" + "\n".join(out)}, ensure_ascii=False))
+    if not out:
+        return ids, []
+    header = ("Bound ADO work item update (auto-injected; Description = current status, Discussion = history). "
+              "Take teammates' new comments into account; keep the work item in sync when you reach a milestone.")
+    return ids, [header] + out
+
+
+def watched(session: str, prompt: str, ids: list) -> list:
+    """source-watch: register links in the prompt, inject unseen news (WIs shown above are skipped)."""
+    sys.path.insert(0, os.path.realpath(KNOWLEDGE))
+    try:
+        import sources
+    finally:
+        sys.path.pop(0)
+    lines = sources.on_prompt(session, prompt, skip=set(ids))
+    return [sources.HEADER] + lines if lines else []
+
+
+def main() -> None:
+    if os.environ.get("COPILOT_WI_INBOUND", "on") == "off":
+        return
+    payload = json.loads(sys.stdin.read() or "{}")
+    if payload.get("parentAgentId") or payload.get("parent_agent_id"):
+        return
+    session = payload.get("sessionId") or payload.get("session_id")
+    if not session:
+        return
+    prompt = str(payload.get("prompt") or "")
+    ids, blocks = [], []
+    try:
+        ids, out = work_items(session, prompt, payload)
+        blocks.append(out)
+    except Exception:
+        pass
+    try:
+        blocks.append(watched(session, prompt, ids))
+    except Exception:
+        pass
+    text = "\n\n".join("\n".join(b) for b in blocks if b)
+    if text:
+        print(json.dumps({"additionalContext": text}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

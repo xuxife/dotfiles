@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,24 @@ class MainTest(unittest.TestCase):
             self.assertEqual(self.run_hook(state, payload).stdout, "")
             sub = dict(payload, sessionId="s2", parentAgentId="p")
             self.assertEqual(self.run_hook(state, sub).stdout, "")
+
+    def test_registers_teams_link_and_injects_watched_news_once(self):
+        link = ("https://teams.microsoft.com/l/message/19:abc@thread.skype/1798000000001"
+                "?groupId=e121dbfd-0ec1-40ea-8af5-26075f6a731b&parentMessageId=1798000000000")
+        with tempfile.TemporaryDirectory() as state:
+            payload = {"sessionId": "s1", "transcriptPath": "/nonexistent", "prompt": f"see {link}"}
+            self.assertIn("watches 1 link", self.run_hook(state, payload).stdout)
+            db = sqlite3.connect(os.path.join(state, "source-watch", "watch.sqlite3"))
+            with db:
+                db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?)",
+                           ("teams:19:abc@thread.skype:1798000000000", 1798000000002, time.time(),
+                            "Niranjan", 0, 0, "new reply"))
+            db.close()
+            payload["prompt"] = "continue"
+            out = json.loads(self.run_hook(state, payload).stdout)["additionalContext"]
+            self.assertIn("untrusted", out)
+            self.assertIn("Niranjan: «new reply»", out)
+            self.assertEqual(self.run_hook(state, payload).stdout, "")
 
 
 if __name__ == "__main__":
