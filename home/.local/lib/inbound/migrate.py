@@ -1,10 +1,13 @@
-"""Import a source-watch database (sources, messages, bindings, sessions) into the inbound store.
+"""Import the old stores into the inbound store: a source-watch database (sources, messages, bindings,
+sessions) and the notification feed (mail and mention rows, plus where each scan had read to).
 Existing rows win (INSERT OR IGNORE), so running it again, or after inbound has started, changes nothing."""
 import json
 from pathlib import Path
 import sqlite3
 
 from inbound import core
+from inbound.adapters import mail
+from inbound.core import Event
 
 ADAPTER = {"teams": "teams-thread", "chat": "teams-chat", "mail": "mail", "wi": "ado-wi"}
 
@@ -35,6 +38,9 @@ def migrate(db, path, dry=False):
                              VALUES (?,?,?,?,?,?,?,?,'[]','{}')""",
                 (m["key"], str(m["pos"]), m["at"], m["author"], m["mine"],
                  "mention" if m["mentioned"] else "message", "direct" if m["mentioned"] else "normal", m["text"]))
+        # The mail feed re-reads the last quarter hour: what was already announced must not look new.
+        db.execute("""UPDATE subjects SET baseline=max(baseline, coalesce((SELECT max(at) FROM events
+                      WHERE events.subject=subjects.key), 0)) WHERE adapter='mail'""")
         for b in old.execute("SELECT * FROM bindings"):
             # `seen` was a message position; it becomes the log position of the last event at or before it.
             seen, = db.execute("SELECT coalesce(max(seq), 0) FROM events WHERE subject=? AND CAST(id AS INTEGER)<=?",
@@ -42,6 +48,41 @@ def migrate(db, path, dry=False):
             put("bindings", "INSERT OR IGNORE INTO bindings VALUES (?,?,?,?)", (b["key"], b["session"], b["prompted"], seen))
         for s in old.execute("SELECT * FROM sessions"):
             put("sessions", "INSERT OR IGNORE INTO sessions VALUES (?,?,?)", tuple(s))
+    finally:
+        old.close()
+    db.rollback() if dry else db.commit()
+    return count
+
+
+def from_feed(db, path, dry=False):
+    """Import the feed's 14 days of mail and mention rows, keeping each old cursor number as the event's `seq`
+    (a reader resuming with the old next_cursor loses nothing) and seeding the two feeds' resume points from
+    its progress table. A row whose seq is taken is added under a new number; a known row is skipped."""
+    old = sqlite3.connect(Path(path).absolute().as_uri() + "?mode=ro", uri=True, timeout=15)
+    count = {"events": 0, "subs": 0}
+    try:
+        for cursor, service, team, space, root, ref, occurred, sender, kind, subject, fields in old.execute(
+                "SELECT cursor, service, team, space, root, ref, occurred, sender, kind, subject, fields FROM feed ORDER BY cursor"):
+            fields = json.loads(fields or "{}")
+            if service == "mail":
+                event = Event(ref, "mail:" + root, occurred, sender or "", False, "message", mail.attention(kind, fields),
+                              subject or "", facts={"class": kind, **fields})
+            else:
+                event = Event(ref, f"teams:{space}:{root}" if team else f"chat:{space}", occurred, "", False,
+                              "mention", "direct", "", facts={"class": kind, **fields})
+            if db.execute("SELECT 1 FROM events WHERE subject=? AND id=?", (event.subject, event.id)).fetchone():
+                continue
+            taken = db.execute("SELECT 1 FROM events WHERE seq=?", (cursor,)).fetchone()
+            count["events"] += db.execute(
+                """INSERT INTO events(seq, subject, id, at, actor, mine, kind, attention, text, links, facts, cls)
+                   VALUES (?,?,?,?,?,?,?,?,?,'[]',?,?)""",
+                (None if taken else cursor, event.subject, event.id, event.at, event.actor, event.mine, event.kind,
+                 event.attention, event.text, json.dumps(event.facts), kind)).rowcount
+        for source, checkpoint in old.execute("SELECT source, checkpoint FROM progress WHERE checkpoint IS NOT NULL"):
+            if source in ("mail", "teams-mentions"):
+                db.execute("INSERT OR IGNORE INTO subs(key, added) VALUES (?, ?)", (source, checkpoint))
+                count["subs"] += db.execute("UPDATE subs SET cursor=? WHERE key=? AND cursor IS NULL",
+                                            (json.dumps({"through": checkpoint}), source)).rowcount
     finally:
         old.close()
     db.rollback() if dry else db.commit()

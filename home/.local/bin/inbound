@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Watch Teams threads and chats, mail conversations and ADO work items for news (stage 1 of the
-inbound design, beside source-watch). `inbound -h`; code in ~/.dotfiles/home/.local/lib/inbound/."""
+"""Everything that reached me: the mail and @-mention feed, and news in watched Teams threads and chats, mail
+conversations and ADO work items (inbound design, beside feed.py/source-watch until the cutover). `inbound -h`;
+code in ~/.dotfiles/home/.local/lib/inbound/."""
 import sys
 from pathlib import Path
 
