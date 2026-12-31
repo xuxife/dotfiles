@@ -1,10 +1,11 @@
 """One SQLite file for all of inbound: $INBOUND_STATE (a directory) or
 ~/.local/state/inbound/inbound.sqlite3 (WAL).
 
-events    the log (14-day prune); `seq` is the cursor agents and bound chats resume from
+events    the log (14-day prune); `seq` is the cursor agents and bound chats resume from. `cls` is set
+          on what feeds log (mail kind icm|ado|..., mention) and is what `inbound read` shows
 subjects  one row per thing watched; owner auto (found by a feed) or pinned (added by a person)
 bindings  chat <-> subject: when the chat last prompted, and the last event it was shown
-subs      standing feeds (adapter.discover): cursor, next_due, strikes, last ok
+subs      standing feeds (adapter.discover): cursor (JSON), next_due, strikes, last ok
 sessions, meta  session id mapping (local, AHP, chat) and small key-value state
 """
 import os
@@ -14,7 +15,8 @@ import sqlite3
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(
     seq INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT, id TEXT, at REAL, actor TEXT, mine INTEGER,
-    kind TEXT, attention TEXT, text TEXT, links TEXT, facts TEXT, UNIQUE(subject, id));
+    kind TEXT, attention TEXT, text TEXT, links TEXT, facts TEXT, cls TEXT, UNIQUE(subject, id));
+CREATE INDEX IF NOT EXISTS events_cls ON events(cls, seq);
 CREATE TABLE IF NOT EXISTS subjects(
     key TEXT PRIMARY KEY, adapter TEXT, owner TEXT DEFAULT 'pinned', ref TEXT, url TEXT, title TEXT,
     added REAL, baseline REAL, ok REAL, cursor, waiting INTEGER, activity REAL, facts TEXT,

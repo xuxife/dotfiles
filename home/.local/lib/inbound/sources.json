@@ -1,1 +1,1 @@
-{"adapters": ["teams-thread", "teams-chat", "mail", "ado-wi"], "feeds": []}
+{"adapters": ["teams-thread", "teams-chat", "teams-mentions", "mail", "ado-wi"], "feeds": ["mail", "teams-mentions"]}

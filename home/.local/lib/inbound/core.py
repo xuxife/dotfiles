@@ -8,8 +8,12 @@ teams, ado, icm, local), CADENCE (seconds between reads) and up to three functio
     read(ref, ctx)        -> Batch   one known subject, read to its current state
 
 Optional LABEL (Chinese noun for cards and pushes) and SOURCE (card source, default LANE).
-A read returns Batch(events, facts, cursor, ended) or raises Unknown(reason): an empty or
-failed read is never "quiet". facts["title"] names a subject that has no title yet.
+A read returns Batch(events, facts, cursor, ended, more) or raises Unknown(reason): an empty or
+failed read is never "quiet". facts["title"] names a subject that has no title yet. A cursor may be
+any JSON value. more=True asks for the next pass right away (a backfill that did not finish); a
+feed that made progress before it failed raises Unknown(reason, partial=Batch) so the progress is kept.
+Optional CARDS (a feed's new subjects become cards; default: only logged), SLICE (seconds of the
+tick one pass of this feed may use; default all of it).
 Adding an adapter is one file in adapters/ plus its name in sources.json.
 """
 from dataclasses import dataclass, field
@@ -20,16 +24,22 @@ import json
 from pathlib import Path
 import re
 import sys
+import time
 
 HERE = Path(__file__).resolve().parent
 KINDS = ("message", "mention", "request", "state", "due")
 ATTENTION = ("direct", "normal", "noise")
 ADAPTERS = {}
 FEEDS = []
+CADENCE = {}
 
 
 class Unknown(Exception):
-    """A read that neither proves news nor its absence."""
+    """A read that neither proves news nor its absence; `partial` is the progress made before it failed."""
+
+    def __init__(self, reason, partial=None):
+        super().__init__(reason)
+        self.partial = partial
 
 
 @dataclass
@@ -59,6 +69,7 @@ class Batch:
     facts: dict = field(default_factory=dict)
     cursor: object = None
     ended: bool = False
+    more: bool = False
 
 
 @dataclass
@@ -67,6 +78,14 @@ class Ctx:
     aliases: set = field(default_factory=set)
     cursor: object = None
     title: str = ""
+    deadline: float = None
+    now: float = 0  # the tick's clock (tests set it); 0 means the real one
+
+    def clock(self):
+        return self.now or time.time()
+
+    def expired(self):
+        return self.deadline is not None and time.monotonic() >= self.deadline
 
 
 def utc(seconds):
@@ -99,9 +118,13 @@ def register(module):
 
 
 def load(config=HERE / "sources.json", folder=HERE / "adapters"):
-    """Import every adapter named in sources.json; its "feeds" (adapters whose discover always runs) go to FEEDS."""
+    """Import every adapter named in sources.json. "feeds" are the standing subscriptions: an adapter name,
+    or {"adapter": name, "cadence": seconds} to override its CADENCE."""
     settings = json.loads(Path(config).read_text())
-    FEEDS[:] = settings.get("feeds", [])
+    feeds = [{"adapter": f} if isinstance(f, str) else f for f in settings.get("feeds", [])]
+    FEEDS[:] = [f["adapter"] for f in feeds]
+    CADENCE.clear()
+    CADENCE.update({f["adapter"]: f["cadence"] for f in feeds if "cadence" in f})
     for name in settings["adapters"]:
         stem = name.replace("-", "_")
         full = f"inbound.adapters.{stem}"

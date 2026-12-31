@@ -1,11 +1,8 @@
-"""Stage-1 seam: the only place the new package borrows the old knowledge modules
-(the amcp wrapper and registry in intake.py; session mapping, the Hub boards CLI and
-`me()` in sources.py). Stage 2 moves what it needs here and deletes the old code."""
+"""The one seam to the old knowledge modules, until stage 2c deletes them: session mapping and the Hub boards
+CLI in sources.py (the amcp wrapper and mail classification moved to graph.py and notices.py)."""
 import importlib
 from pathlib import Path
 import sys
-
-from inbound.core import Unknown
 
 KNOWLEDGE = Path(__file__).resolve().parents[1] / "knowledge"
 
@@ -16,19 +13,6 @@ def borrow(name):
         return importlib.import_module(name)
     finally:
         sys.path.pop(0)
-
-
-def call(server, tool, args):
-    intake = borrow("intake")
-    try:
-        return intake.amcp(server, tool, args)
-    except intake.Degraded as error:
-        raise Unknown(str(error)) from None
-
-
-def me():
-    """(display names, mail aliases), both casefolded."""
-    return borrow("sources").me()
 
 
 def board_call(operation, body):
