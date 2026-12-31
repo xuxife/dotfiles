@@ -9,13 +9,13 @@ when the cache is older than TTL it starts a detached refresh (`--refresh <id>`)
 so the prompt never waits on ADO. The first injection per item shows the status
 and the newest comment; later ones show only what changed.
 
-It also runs source-watch (~/.local/lib/knowledge/sources.py) for the prompt:
-Teams/WI links and `mail:<conversationId>` refs in it are registered as watched
-sources of this session, the session's bound sources are marked active, and
-their unseen new messages are injected once. Local SQLite only, no network.
+It also runs inbound (~/.local/lib/inbound) for the prompt: Teams/WI links and
+`mail:<conversationId>` refs in it are registered as watched subjects of this
+session, the session's bound subjects are marked active, and their unseen new
+messages are injected once. Local SQLite only, no network.
 
 Fails open: any error -> no output, exit 0. Subagents are skipped.
-Set COPILOT_WI_INBOUND=off to disable both parts, SOURCE_WATCH=off for the second.
+Set COPILOT_WI_INBOUND=off to disable both parts, INBOUND=off for the second.
 """
 import hashlib
 import html
@@ -38,7 +38,7 @@ MAX_ITEMS = 2
 MAX_COMMENTS = 3
 BIND_REF = re.compile(r"_workitems/edit/(\d{6,})", re.I)
 ORG_URL = "https://msazure.visualstudio.com/CloudNativeCompute/_workitems/edit/"
-KNOWLEDGE = os.path.join(HERE, "..", "..", ".local", "lib", "knowledge")
+INBOUND_LIB = os.path.join(HERE, "..", "..", ".local", "lib")
 
 _spec = importlib.util.spec_from_file_location("sync_gate", os.path.join(HERE, "sync-gate.py"))
 gate = importlib.util.module_from_spec(_spec)
@@ -188,14 +188,14 @@ def work_items(session: str, prompt: str, payload: dict) -> tuple:
 
 
 def watched(session: str, prompt: str, ids: list) -> list:
-    """source-watch: register links in the prompt, inject unseen news (WIs shown above are skipped)."""
-    sys.path.insert(0, os.path.realpath(KNOWLEDGE))
+    """inbound: register links in the prompt, inject unseen news (WIs shown above are skipped)."""
+    sys.path.insert(0, os.path.realpath(INBOUND_LIB))
     try:
-        import sources
+        from inbound import engine
     finally:
         sys.path.pop(0)
-    lines = sources.on_prompt(session, prompt, skip=set(ids))
-    return [sources.HEADER] + lines if lines else []
+    lines = engine.on_prompt(session, prompt, skip={f"wi:{i}" for i in ids})
+    return [engine.HEADER] + lines if lines else []
 
 
 def main() -> None:

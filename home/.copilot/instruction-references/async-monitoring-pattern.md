@@ -24,7 +24,7 @@ plus Bark; the follow-up is a new session started from the card) in
 
 - The session will stay and the wait is short: use the attached script below.
 - Replies in a Teams thread or chat, a mail conversation, or a work item:
-  `source-watch add <ref>` is durable today.
+  `inbound add <ref>` is durable today.
 - Anything else that must outlive the chat: say plainly that nothing will wake
   anyone, put a ledger row with the date and the exact check, and ask whether a
   recurring Automation is wanted (it costs an LLM run per tick; Send Later was

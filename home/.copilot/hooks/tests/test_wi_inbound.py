@@ -95,11 +95,12 @@ class MainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as state:
             payload = {"sessionId": "s1", "transcriptPath": "/nonexistent", "prompt": f"see {link}"}
             self.assertIn("watches 1 link", self.run_hook(state, payload).stdout)
-            db = sqlite3.connect(os.path.join(state, "source-watch", "watch.sqlite3"))
+            db = sqlite3.connect(os.path.join(state, "inbound", "inbound.sqlite3"))
             with db:
-                db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?)",
-                           ("teams:19:abc@thread.skype:1798000000000", 1798000000002, time.time(),
-                            "Niranjan", 0, 0, "new reply"))
+                db.execute("INSERT INTO events(subject, id, at, actor, mine, kind, attention, text) "
+                           "VALUES (?,?,?,?,?,?,?,?)",
+                           ("teams:19:abc@thread.skype:1798000000000", "1798000000002", time.time(),
+                            "Niranjan", 0, "message", "normal", "new reply"))
             db.close()
             payload["prompt"] = "continue"
             out = json.loads(self.run_hook(state, payload).stdout)["additionalContext"]
