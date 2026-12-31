@@ -8,6 +8,18 @@ freshness_days: 60
 
 # Notification feed
 
+> **Cutover 2026-12-31 (stage 2):** the live reader is `inbound` (`inbound.timer`,
+> state `~/.local/state/inbound/`; see "Inbound (stage 2)" below and
+> `~/hub/docs/inbound.md`). `notification-feed.timer` is removed, and `feed.py`,
+> `intake.py`, `sources.py` and their stores are kept only for rollback until
+> stage 2c deletes them after 24 hours with no stale source. Read with
+> `inbound read` / `inbound status`; the `feed.py` commands below still work on
+> the frozen old store but no longer refresh. Rollback: `ln -sf` the two
+> `notification-feed.*` units into `~/.config/systemd/user/`, `systemctl --user
+> disable --now inbound.timer`, `enable --now notification-feed.timer`, and revert the
+> hook change (`git revert 2b1cb6d`) so prompts register links in the old store (a
+> `disable` of a linked unit removes its link).
+
 One systemd user timer (`notification-feed.timer`, every 5 minutes) reads new
 Outlook mail and verified Teams @-mentions through amcp once, serially, under
 the intake lock, and stores normalized rows in the private local database
