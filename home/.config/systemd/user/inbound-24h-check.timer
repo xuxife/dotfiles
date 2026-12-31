@@ -1,0 +1,10 @@
+[Unit]
+Description=Once, 24 h after the inbound cutover
+
+[Timer]
+OnCalendar=2027-01-01 03:10:00 UTC
+Persistent=true
+Unit=inbound-24h-check.service
+
+[Install]
+WantedBy=timers.target

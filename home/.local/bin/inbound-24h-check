@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""One-off: judge the 24 h observation of inbound after the stage 2 cutover, from the tick reports that
+inbound.service leaves in the systemd journal, then put one Hub Inbox card and one Bark on the result.
+Run by inbound-24h-check.timer; delete script and units together with the old feed code (stage 2c).
+    inbound-24h-check [--dry-run]     # print the verdict and the card, write nothing
+"""
+import datetime as dt
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+HOME = Path.home()
+CUTOVER = "2026-12-31T02:54:00Z"
+MAX_GAP = 900
+CARD = "inbound-24h-check"
+INBOUND = HOME / ".local/bin/inbound"
+NODE = HOME / ".local/lib/copilot-canvas/node"
+BOARDS = HOME / ".copilot/extensions/xuxife-hub/boards.mjs"
+NOTIFY = HOME / ".local/bin/agent-notify"
+
+
+def epoch(text):
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def utc(seconds):
+    return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).strftime("%m-%d %H:%MZ")
+
+
+def journal():
+    out = subprocess.run(["journalctl", "--user", "-u", "inbound.service", "--since", CUTOVER.replace("T", " ").replace("Z", " UTC"),
+                          "--no-pager", "-o", "cat"], capture_output=True, text=True, timeout=120).stdout
+    ticks, failures = [], []
+    for line in out.splitlines():
+        if line.startswith("{"):
+            try:
+                ticks.append(json.loads(line))
+            except ValueError:
+                pass
+        elif "Failed with result" in line or "Failed to start" in line:
+            failures.append(line[:120])
+    return ticks, failures
+
+
+def judge(ticks, failures, now, stale_now):
+    start = epoch(CUTOVER)
+    times = [epoch(t["at"]) for t in ticks if "at" in t]
+    problems, gaps = [], []
+    points = [start] + times + [now]
+    worst = max(zip(points, points[1:]), key=lambda p: p[1] - p[0], default=(start, now))
+    if worst[1] - worst[0] > MAX_GAP:
+        problems.append(f"没有 tick 的最长空档 {(worst[1] - worst[0]) / 60:.0f} 分钟（{utc(worst[0])} 到 {utc(worst[1])}）")
+    last_ok, feeds = {}, {}
+    for tick in ticks:
+        at = epoch(tick["at"])
+        for key, result in tick.get("checked", {}).items():
+            if key.startswith("feed:"):
+                feeds[key] = feeds.get(key, 0)
+                if str(result).startswith("ok"):
+                    gap = at - last_ok.get(key, start)
+                    gaps.append((gap, key, last_ok.get(key, start), at))
+                    last_ok[key] = at
+    for key in feeds:
+        gaps.append((now - last_ok.get(key, start), key, last_ok.get(key, start), now))
+    for gap, key, a, b in sorted(gaps, reverse=True)[:1]:
+        if gap > MAX_GAP:
+            problems.append(f"{key} 最长 {gap / 60:.0f} 分钟没有成功读取（{utc(a)} 到 {utc(b)}）")
+    if failures:
+        problems.append(f"systemd 记录了 {len(failures)} 次运行失败")
+    if stale_now:
+        problems.append(f"现在仍有来源停滞：{', '.join(stale_now)}")
+    if not ticks:
+        problems.append("journal 里没有任何 tick 报告")
+    return problems, len(times), max((g[0] for g in gaps), default=0)
+
+
+def card(problems, count, feed_gap, now):
+    passed = not problems
+    window = f"{utc(epoch(CUTOVER))} 到 {utc(now)}"
+    facts = [f"观察窗口 {window}，共 {count} 个 tick，feed 最长成功间隔 {feed_gap / 60:.0f} 分钟。"]
+    if problems:
+        facts += ["未通过：", *problems]
+    return {
+        "id": CARD, "category": "inbound 迁移", "source": "hub", "owner": "你", "resource": "inbound 阶段 2",
+        "priority": "normal" if passed else "high", "state": "action-needed",
+        "issue": "inbound 24 小时观察" + ("通过，可以删除旧 feed 代码" if passed else "未通过，先看原因"),
+        "status": " ".join(facts[:1]) + ("" if passed else " " + "；".join(problems)),
+        "evidence": "\n".join([
+            *facts,
+            "判断方法：inbound.service 每次 tick 在 systemd journal 里留一行报告，脚本 ~/.local/bin/inbound-24h-check 数 tick、最长空档和失败次数。",
+            "设计与阶段 2c 步骤：~/hub/docs/inbound.md（Stages、What retires）；回滚步骤在 ~/.dotfiles/home/.copilot/instruction-references/notification-feed.md 顶部。",
+            "阶段 2c：删除 feed.py、intake.py、notices.py、sources.py、source-watch 及其测试和 notification-feed.* 单元，把 legacy.py 并入 inbound 包，删除 compare.py、migrate.py 和 inbound-24h-check 脚本与单元，更新 notification-feed.md 的 Reading 部分。",
+        ]),
+        "recommendedActions": ([{"id": "stage-2c", "label": "继续阶段 2c：删除旧 feed 代码并收尾"},
+                                {"id": "observe-more", "label": "再观察 24 小时"}] if passed else
+                               [{"id": "investigate", "label": "先查原因再决定是否回滚"},
+                                {"id": "observe-more", "label": "再观察 24 小时"}]),
+        "defaultActionId": "stage-2c" if passed else "investigate", "resetDecision": True,
+    }
+
+
+def board(operation, body):
+    out = subprocess.run([str(NODE), str(BOARDS)], timeout=30, capture_output=True, text=True,
+                         input=json.dumps({"operation": operation, "body": body}))
+    reply = json.loads(out.stdout or "{}")
+    if out.returncode or reply.get("status") != 200:
+        raise RuntimeError(f"board {operation} failed: {reply.get('code') or out.stderr.strip()[-200:]}")
+
+
+def main():
+    dry = "--dry-run" in sys.argv
+    now = dt.datetime.now(dt.timezone.utc).timestamp()
+    stale = subprocess.run([str(INBOUND), "status"], capture_output=True, text=True, timeout=60)
+    try:
+        stale_now = json.loads(stale.stdout).get("stale", [])
+    except ValueError:
+        stale_now = ["status 不可读"]
+    ticks, failures = journal()
+    problems, count, feed_gap = judge(ticks, failures, now, stale_now)
+    item = card(problems, count, feed_gap, now)
+    print(json.dumps({"ok": not problems, "ticks": count, "problems": problems}, ensure_ascii=False))
+    if dry:
+        print(json.dumps(item, ensure_ascii=False, indent=1))
+        return 0
+    board("upsert", {"boardId": "hub-inbox", "items": [item]})
+    subprocess.run([str(NOTIFY), "say", "-kind", "input",
+                    "inbound 24 小时观察通过，可在 Hub Inbox 里点「继续阶段 2c」" if not problems else
+                    "inbound 24 小时观察未通过，请在 Hub Inbox 的卡片里看原因"], timeout=30)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

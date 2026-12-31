@@ -1,0 +1,8 @@
+[Unit]
+Description=One-off: judge the 24 h inbound observation after the stage 2 cutover and put a card on the Hub Inbox
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 -I -B %h/.local/bin/inbound-24h-check
+TimeoutStartSec=3min
