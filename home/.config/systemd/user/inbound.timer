@@ -1,0 +1,11 @@
+[Unit]
+Description=Run inbound every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=20s
+Unit=inbound.service
+
+[Install]
+WantedBy=timers.target

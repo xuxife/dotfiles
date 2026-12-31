@@ -1,0 +1,15 @@
+[Unit]
+Description=Inbound: read what is due (Teams mentions, mail, watched threads, chats, mail conversations, work items)
+Documentation=file://%h/.dotfiles/home/.copilot/instruction-references/notification-feed.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+# amcp needs agency (~/.config/agency/CurrentVersion), az and linuxbrew tools,
+# none of which are on the default systemd user PATH.
+Environment=PATH=%h/.local/bin:%h/.config/agency/CurrentVersion:/home/linuxbrew/.linuxbrew/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/env python3 -I -B %h/.dotfiles/home/.local/lib/inbound/cli.py tick
+# 75 = another tick holds the lock; the next one retries.
+SuccessExitStatus=75
+TimeoutStartSec=8min
+Nice=10
