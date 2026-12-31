@@ -166,7 +166,9 @@ class Health(StateCase):
         self.assertEqual(self.upserts, [])
         self.assertEqual(self.health(T + 1000), "open")
         (mode, card), = self.upserts
-        self.assertEqual((mode, card["id"], card["state"], card["source"]), ("upsert", "inbound-health", "action-needed", "inbound"))
+        # The board rejects a source outside its fixed list (found by a live write, which a fake board cannot catch).
+        self.assertEqual((mode, card["id"], card["state"], card["source"]), ("upsert", "inbound-health", "action-needed", "hub"))
+        self.assertIn(card["priority"], ("urgent", "high", "normal", "low"))
         self.assertIn("mail", card["issue"])
         self.assertEqual(self.health(T + 1100), "unchanged")  # the same problem does not write again
         self.assertEqual(len(self.upserts), 1)

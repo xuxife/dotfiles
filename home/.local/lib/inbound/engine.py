@@ -390,7 +390,7 @@ def health(db, now):
     try:
         if found:
             names = "、".join(f"{k}（{'需要登录' if v == 'auth' else '滞后超过 15 分钟'}）" for k, v in found.items())
-            upsert({"id": HEALTH, "category": "外部来源异常", "source": "inbound",
+            upsert({"id": HEALTH, "category": "外部来源异常", "source": "hub",
                     "priority": "high" if "auth" in found.values() else "normal", "owner": "你",
                     "resource": "inbound", "issue": f"inbound 读取异常：{names}",
                     "status": f"{utc(now)} 起 inbound 有来源停滞，新消息可能没有进入收件箱。",
