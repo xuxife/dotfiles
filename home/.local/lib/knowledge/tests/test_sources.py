@@ -111,6 +111,16 @@ class DecisionTest(StateCase):
         self.tick(T + 600 + 3600, msg(5, "Bob", T + 4000, mentioned=True))
         self.assertEqual(self.bark.call_count, 2)
 
+    def test_card_names_its_teams_link_by_person_or_chat_title(self):
+        result = {"others": [msg(1, "Li Ma", T)], "reason": "reply"}
+        dm = sources.parse("https://teams.microsoft.com/l/chat/19:a_b@unq.gbl.spaces/0")
+        group = sources.parse("https://teams.microsoft.com/l/chat/19:abc@thread.v2/0")
+        chat = (None, "", None, None)
+        self.assertEqual(sources.card({**dm, "title": "Bound topic"}, result, chat)["refs"],
+                         [{"label": "Li Ma", "url": dm["url"]}])
+        self.assertEqual(sources.card({**group, "title": "envoy image"}, result, chat)["refs"][0]["label"], "envoy image")
+        self.assertNotIn("refs", sources.card({**group, "title": None}, result, chat))
+
     def test_other_reply_when_not_waiting_is_card_only(self):
         self.tick(T + 300, msg(1, "Niranjan", T - 50))
         self.tick(T + 600, msg(2, "Bob", T + 500))

@@ -431,6 +431,10 @@ def card(src, result, chat):
             "recommendedActions": [{"id": "open-chat", "label": "回到绑定会话处理这条回复"},
                                    {"id": "ack", "label": "已读，不需要处理"}],
             "defaultActionId": "open-chat"}
+    # Name the link so the Inbox card reads "Li Ma · 私聊" or the chat title, not a Teams URL.
+    label = who if src["space"].endswith("@unq.gbl.spaces") else src["title"]
+    if link.startswith("https://") and src["kind"] in ("teams", "chat") and label:
+        item["refs"] = [{"label": plain(label, 80), "url": link}]
     if ahp and chat_id:
         item["sourceSession"] = f"agent-host-session://ahp-session/{ahp}?chat={chat_id}"
         item["sourceSessionTitle"] = name or "绑定会话"
