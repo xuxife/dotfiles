@@ -1,6 +1,6 @@
 """Teams chat, DM or group: the newest messages (ListChatMessages). Read only; the
 chat list (ListChats discovery) arrives in stage 3."""
-from inbound import legacy
+from inbound import graph
 from inbound.adapters import _teams
 from inbound.core import Batch, Unknown
 
@@ -13,7 +13,7 @@ def claim(text):
 
 
 def read(ref, ctx):
-    data = legacy.call("teams", "ListChatMessages", {"chatId": ref["space"], "top": 20})
+    data = graph.call("teams", "ListChatMessages", {"chatId": ref["space"], "top": 20})
     dm = ref["space"].endswith("@unq.gbl.spaces")
     events = _teams.events(ref["key"], data.get("messages") or [], ctx, ref["url"],
                            lambda actor: actor if dm else ctx.title)

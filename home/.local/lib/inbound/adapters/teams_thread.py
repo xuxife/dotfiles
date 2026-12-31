@@ -1,5 +1,5 @@
 """Teams channel thread: replies under one root post (ListChannelMessageReplies)."""
-from inbound import legacy
+from inbound import graph
 from inbound.adapters import _teams
 from inbound.core import Batch, Unknown
 
@@ -12,8 +12,8 @@ def claim(text):
 
 
 def read(ref, ctx):
-    data = legacy.call("teams", "ListChannelMessageReplies",
-                       {"teamId": ref["team"], "channelId": ref["space"], "messageId": ref["root"], "maxReplies": 50})
+    data = graph.call("teams", "ListChannelMessageReplies",
+                      {"teamId": ref["team"], "channelId": ref["space"], "messageId": ref["root"], "maxReplies": 50})
     if not isinstance(data.get("replies"), list):
         raise Unknown("malformed")
     events = _teams.events(ref["key"], data["replies"], ctx, ref["url"], lambda actor: ctx.title)
