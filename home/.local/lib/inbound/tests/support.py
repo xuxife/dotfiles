@@ -1,6 +1,8 @@
 """Shared fixtures for the inbound tests. Everything here is synthetic: no real names, ids or text."""
+import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -32,6 +34,18 @@ def ev(id, author, at, mention=False, key=KEY):
                  text=f"text {id}")
 
 
+def mail_row(n, conversation, at, sender, subject):
+    return {"id": f"AAMkAGI2THVSAAA{n:06d}=", "conversationId": conversation, "receivedDateTime": core.utc(at),
+            "from": {"emailAddress": {"address": sender}}, "subject": subject}
+
+
+def mail_page(rows, args):
+    """What the Graph `mail` server answers for a SearchMessagesQueryParameters call over these rows."""
+    lo, hi = (core.epoch(x) for x in re.search(r"ge (\S+) and receivedDateTime lt (\S+) and", args["queryParameters"]).groups())
+    keep = [r for r in rows if lo <= core.epoch(r["receivedDateTime"]) < hi]
+    return {"rawResponse": json.dumps({"value": keep}), "nextLink": None, "hasMoreResults": False}
+
+
 def fake(name, read=None, lane="teams", cadence=300, **extra):
     """An adapter module as a namespace; read(ref, ctx) -> Batch."""
     module = SimpleNamespace(NAME=name, LANE=lane, CADENCE=cadence, LABEL=extra.pop("LABEL", "Teams 帖子"), **extra)
@@ -48,6 +62,11 @@ class StateCase(unittest.TestCase):
         env = {"INBOUND_STATE": self.dir.name, "COPILOT_HOME": self.dir.name, "INBOUND_BARK": "off"}
         self.enterContext(patch.dict(os.environ, env))
         self.enterContext(patch.object(legacy.borrow("sources"), "host_map", return_value=None))
+        # A test that calls core.load() must not leave the real feeds or a board write behind.
+        self.enterContext(patch.object(core, "FEEDS", []))
+        self.enterContext(patch.object(core, "CADENCE", {}))
+        self.upserts = []
+        self.enterContext(patch.object(engine, "upsert", lambda card, mode="upsert": self.upserts.append((mode, card)) or {"prev": None}))
         self.seen = []
         self.adapter = fake("teams-thread", lambda ref, ctx: Batch(list(self.seen), cursor=len(self.seen) or None))
         self.enterContext(patch.dict(core.ADAPTERS, {"teams-thread": self.adapter}, clear=True))

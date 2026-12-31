@@ -1,7 +1,7 @@
 ---
 title: Notification feed — one shared, read-only store of mail and Teams notifications
 keywords: [notification feed, feed.py, source-watch, watched source, 关注帖子, 最新消息, 最新通知, 通知流, icm 邮件, icm mail, icm notification, ado 通知, ado notification, pr notification, build failed mail, ev2 rollout 通知, rollout notification, stage promotion, approval service, apprsvc, teams mention, @ mention, 429, throttled, throttling, too many requests, graph throttling, poll mail, outlook]
-last_verified: 2026-12-30
+last_verified: 2026-12-31
 sources: [~/.dotfiles/home/.local/lib/knowledge/feed.py, ~/.dotfiles/home/.local/lib/knowledge/sources.py, ~/.dotfiles/home/.local/lib/knowledge/notices.py, ~/.dotfiles/home/.local/lib/knowledge/intake.py, hub session fb7ade70-d70d-4729-97b8-688f83612225 2026-12-24]
 freshness_days: 60
 ---
@@ -90,8 +90,53 @@ minutes, and shows the error in `source-watch status`. The step's result is the
 `watch` key of the refresh report and never changes the exit code. A source
 expires after 14 days with no new message and no prompt in any bound chat.
 
-Stage 1 of the Inbound design (`hub/docs/inbound.md`) adds `home/.local/lib/inbound/`
-(CLI `inbound`) beside source-watch. It is not wired into `feed.py` or the hooks yet and
-keeps its own store (`INBOUND_STATE`, a directory holding `inbound.sqlite3`; `INBOUND_BARK`,
-`INBOUND_BOARD`, `INBOUND=off`). `inbound migrate --from <watch.sqlite3> [--dry-run]` imports
-an old source-watch DB and is idempotent. Stage 2 cuts the feed over and deletes source-watch.
+Stage 1 of the Inbound design (`hub/docs/inbound.md`) added `home/.local/lib/inbound/`
+(CLI `inbound`) beside source-watch; stage 2 (below) makes it able to replace the feed too.
+Nothing here is wired into `feed.py` or the hooks until the cutover.
+
+## Inbound (stage 2)
+
+`inbound` is the replacement for `feed.py` + source-watch: one store
+(`$INBOUND_STATE/inbound.sqlite3`, default `~/.local/state/inbound/`), one timer, one due queue.
+`sources.json` next to the package lists the adapters and the standing feeds (`mail`,
+`teams-mentions`); a feed is `"name"` or `{"adapter": "name", "cadence": seconds}`. Until the
+cutover the old `feed.py` commands in "Reading" stay authoritative and are marked for
+retirement; after it, only these remain:
+
+```bash
+I=~/.dotfiles/home/.local/bin/inbound
+$I status                          # same JSON and exit code as feed.py status (+ lanes in backoff)
+$I read --limit 20                 # same rows, tab-separated; --kind K, --since ISO | --cursor N, --json
+$I read --cursor 1234 --json       # resume; pass back next_cursor
+$I tick                            # one pass over everything due (the timer's job); exit 75 = busy
+$I list | add <link> | rm <ref>    # watched subjects (what source-watch did)
+$I me [--init]                     # who I am: <state>/me.json, else the triage skill's channels.json
+```
+
+`read` and `status` never touch the network and open SQLite with `mode=ro`; the row shape, `cursor`
+(arrival number, resume by cursor), `stale` (15 minutes) and the `read`/`status` exit codes are
+those of `feed.py`, and the kinds, mail `fields` and Teams ids are unchanged. Mention rows carry
+ids only (sender "", subject null). `status.backoff` lists a feed in backoff and `status.lanes` a
+lane in backoff after throttling or auth; `sources.teams-mentions` also reports `pending` (hits still
+being traced to their thread) and `lost` (hits that could not be traced and were dropped).
+
+Differences from the old feed worth knowing: mail has its own lane, so a mail 429 or sign-in does
+not stop Teams; a mention scan always advances its cursor and traces hits to their thread over
+several ticks instead of redoing one window until it fits the time budget (the old scan ended
+`time-budget` on every run); `teams-channel` is gone; a feed that is stale for more than 15 minutes
+or needs sign-in opens the Hub Inbox card `inbound-health` and resolves it on recovery.
+
+Cutover and shadow check (the parent runs these, in order; none is automatic):
+
+```bash
+inbound me --init
+inbound migrate --from <backup of watch.sqlite3>        # sqlite3 <db> ".backup <copy>" first
+inbound migrate --from-feed <backup of events.sqlite3>  # 14 days of mail/mentions, same cursors
+inbound compare-feed --feed <fresh backup of events.sqlite3>   # matched / only-old / only-new
+```
+
+Units: `home/.config/systemd/user/inbound.{service,timer}` (every 5 minutes, one `inbound tick` under
+the same PATH and flags as `notification-feed.service`; exit 75 is success). Install them like the
+old ones and stop `notification-feed.timer` first; to roll back, disable `inbound.timer` and enable
+`notification-feed.timer` again (the old stores are never written by `inbound`). `INBOUND=off` makes
+`inbound tick` and the prompt hook do nothing; `INBOUND_BARK=dry` logs Bark decisions without sending.

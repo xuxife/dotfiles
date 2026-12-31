@@ -200,7 +200,7 @@ class DiscoverTest(Lane):
 
         def discover(ctx, cursor):
             return Batch([e for e in rows], cursor=len(rows))
-        self.adapters(inbox=fake("inbox", None, lane="alpha", discover=discover))
+        self.adapters(inbox=fake("inbox", None, lane="alpha", discover=discover, CARDS=True))
         with patch.object(core, "FEEDS", ["inbox"]):
             rows.append(Event("1", "inbox:x", T - 50, "Bob", False, text="old"))
             engine.tick(now=T, who=WHO)
@@ -212,7 +212,7 @@ class DiscoverTest(Lane):
             self.assertEqual(sorted(i.args[0]["id"] for i in self.upsert.call_args_list),
                              sorted(engine.card_id(k) for k in ("inbox:x", "inbox:y")))
             self.assertEqual(self.bark.call_count, 1)
-            self.assertEqual(self.db.execute("SELECT cursor FROM subs WHERE key='inbox'").fetchone()[0], 3)
+            self.assertEqual(self.db.execute("SELECT cursor FROM subs WHERE key='inbox'").fetchone()[0], "3")
             self.assertEqual(engine.tick(now=T + 400, who=WHO)["checked"], {})
 
 

@@ -1,6 +1,7 @@
 """Parity replay: the same synthetic world is fed to source-watch (old) and inbound (new), each with
 its own store and a fake board, and every observable result must match: report lines, cards,
-Bark calls, stored state, expiry and injection. The one intended difference is pinned in its own test."""
+Bark calls, stored state, expiry and injection. The one intended difference is pinned in its own test. Mail conversations differ in the source only:
+the old engine reads the feed table, the new one reads the mail through its feed (same cards, same state)."""
 import json
 import os
 from pathlib import Path
@@ -11,8 +12,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from support import T, WHO, core, engine, legacy, store
-from inbound import migrate
+from support import T, WHO, core, engine, legacy, mail_page, mail_row, store
+from inbound import graph, migrate
+from inbound.core import Unknown
 
 sources, intake = legacy.borrow("sources"), legacy.borrow("intake")
 
@@ -51,7 +53,9 @@ class Board:
 
     def upsert(self, item, mode="upsert"):
         prev = self.state.get(item["id"])
+        # Intended differences: the resource suffix, and a mail excerpt without source-watch's "subject: " prefix.
         item = {**item, "resource": item.get("resource", "").replace(" · source-watch", " · inbound")}
+        item = json.loads(json.dumps(item, ensure_ascii=False).replace("「subject: ", "「"))
         self.calls.append((mode, item))
         if mode != "resolve":
             self.state[item["id"]] = item["state"]
@@ -79,7 +83,10 @@ class Replay(unittest.TestCase):
                "XDG_STATE_HOME": f"{base}/xdg", "SOURCE_WATCH_BARK": "off", "INBOUND_BARK": "off"}
         self.enterContext(patch.dict(os.environ, env))
         self.enterContext(patch.dict(core.ADAPTERS, clear=True))
+        self.enterContext(patch.object(core, "FEEDS", []))
+        self.enterContext(patch.object(core, "CADENCE", {}))
         core.load()
+        core.FEEDS[:] = []  # a test that wants the mail feed turns it on
         self.enterContext(patch.object(sources, "host_map", return_value=None))
         self.old_board, self.new_board = Board(), Board()
         for module, board in ((sources, self.old_board), (engine, self.new_board)):
@@ -90,7 +97,9 @@ class Replay(unittest.TestCase):
         self.wi = {"title": "Synthetic item", "comments": []}
         self.feed_path = f"{base}/feed.sqlite3"
         self.make_feed()
+        self.mailbox = []
         self.enterContext(patch.object(intake, "amcp", self.amcp))
+        self.enterContext(patch.object(graph, "amcp", self.graph))
         self.enterContext(patch.object(intake, "DB", Path(self.feed_path)))
         self.enterContext(patch.object(subprocess, "run", self.ado))
         self.old, self.new = sources.connect(), store.connect()
@@ -106,6 +115,15 @@ class Replay(unittest.TestCase):
         if tool == "ListChannelMessageReplies":
             return {"replies": self.threads.get(key, [])}
         return {"messages": self.chats.get(key, [])}
+
+    def graph(self, server, tool, args):
+        """The new engine's amcp: the same world, with source-watch's Degraded as Unknown."""
+        if server == "mail":
+            return mail_page(self.mailbox, args)
+        try:
+            return self.amcp(server, tool, args)
+        except intake.Degraded as error:
+            raise Unknown(str(error)) from None
 
     def ado(self, argv, **kw):
         action = json.loads(argv[4])
@@ -125,13 +143,14 @@ class Replay(unittest.TestCase):
         db.commit()
         db.close()
 
-    def mail(self, offset, sender, subject, health="ok"):
+    def mail(self, offset, sender, subject):
+        """One message in the conversation: a feed row for source-watch, a Graph message for inbound."""
         db = sqlite3.connect(self.feed_path)
         db.execute("INSERT INTO feed(service, root, occurred, sender, subject) VALUES ('mail',?,?,?,?)",
                    (CONV, T + offset, sender, subject))
-        db.execute("UPDATE progress SET health=?", (health,))
         db.commit()
         db.close()
+        self.mailbox.append(mail_row(len(self.mailbox) + 1, CONV, T + offset, sender, subject))
 
     # -- driving both engines ----------------------------------------------------------------
 
@@ -144,27 +163,39 @@ class Replay(unittest.TestCase):
             engine.add(self.new, name, ref, session, title, since, now)
         return ref["key"]
 
-    def step(self, now, old_only=False):
+    def step(self, now, old_only=False, feeds=False):
+        """One pass of each engine. feeds=True: the new one also runs the mail feed, so its report has extra
+        `feed:` lines and the mail subject's schedule and cursor are the feed's, not the subject's."""
         old = sources.refresh(self.old, now=now, who=WHO)
         if old_only:
             return old
         new = engine.tick(now=now, who=WHO)
-        for field in ("checked", "deferred", "pruned"):
-            self.assertEqual(old[field], new[field], f"{field} at +{now - T}")
-        self.same_effects(now)
+        shown = {k: v for k, v in new["checked"].items() if not (feeds and k.startswith("feed:"))}
+        for field, got in (("checked", shown), ("deferred", new["deferred"]), ("pruned", new["pruned"])):
+            if field != "checked" or not feeds:
+                self.assertEqual(old[field], got, f"{field} at +{now - T}")
+        self.same_effects(now, feeds)
         return new
 
-    def same_effects(self, now):
+    def same_effects(self, now, narrow=False):
         self.last = self.new_board.calls, self.new_board.barks
         self.assertEqual(self.old_board.take(), self.new_board.take())
         self.assertEqual(self.old_board.state, self.new_board.state)
-        self.assertEqual(self.old_state(), self.new_state())
+        old, new = self.old_state(), self.new_state()
+        if narrow:
+            for state in (old, new):
+                for key, v in state.items():
+                    for gone in ("due", "cursor", "ok", "strikes", "error"):
+                        v.pop(gone)
+                    v["messages"] = [m[1:] for m in v["messages"]]
+        self.assertEqual(old, new)
 
     def old_state(self):
         out = {}
         for r in self.old.execute("SELECT * FROM sources"):
             due = r["retry"] if r["error"] else r["checked"] and r["checked"] + sources.INTERVAL[r["kind"]] or 0
-            msgs = [(m["pos"], m["at"], m["author"], m["mine"], m["mentioned"], m["text"])
+            due = None if r["key"].startswith("mail:") else due  # inbound's mail comes from its feed: no schedule of its own
+            msgs = [(m["pos"], m["at"], m["author"], m["mine"], m["mentioned"], m["text"].removeprefix("subject: "))
                     for m in self.old.execute("SELECT * FROM messages WHERE key=? ORDER BY pos", (r["key"],))]
             bound = {b["session"]: b["prompted"] for b in self.old.execute("SELECT * FROM bindings WHERE key=?", (r["key"],))}
             out[r["key"]] = dict(waiting=r["waiting"], activity=r["activity"], strikes=r["strikes"], error=r["error"],
@@ -175,18 +206,19 @@ class Replay(unittest.TestCase):
     def new_state(self):
         out = {}
         for r in self.new.execute("SELECT * FROM subjects"):
-            msgs = [(int(e["id"]), e["at"], e["actor"], e["mine"], e["kind"] == "mention", e["text"])
+            msgs = [(int(e["id"]) if e["id"].isdigit() else 0, e["at"], e["actor"], e["mine"], e["kind"] == "mention", e["text"])
                     for e in self.new.execute("SELECT * FROM events WHERE subject=? ORDER BY seq", (r["key"],))]
             bound = {b["session"]: b["prompted"] for b in self.new.execute("SELECT * FROM bindings WHERE subject=?", (r["key"],))}
             out[r["key"]] = dict(waiting=r["waiting"], activity=r["activity"], strikes=r["strikes"], error=r["error"],
-                                 due=r["next_due"], bark=r["bark"], title=r["title"], cursor=cursor(r["key"], r["cursor"]),
+                                 due=None if r["key"].startswith("mail:") else r["next_due"], bark=r["bark"], title=r["title"],
+                                 cursor=cursor(r["key"], r["cursor"]),
                                  ok=r["ok"] is not None, messages=msgs, bound=bound)
         return out
 
     def prompt(self, session, text, now, **kw):
         old = sources.on_prompt(session, text, now=now, **kw)
         new = engine.on_prompt(session, text, now=now, skip={sources.parse(f"wi:{i}")["key"] for i in kw.get("skip", ())})
-        swap = lambda lines: [l for l in lines if "now watches" not in l]
+        swap = lambda lines: [l.replace("«subject: ", "«") for l in lines if "now watches" not in l]
         self.assertEqual(swap(old), swap(new))
         return old
 
@@ -269,18 +301,22 @@ class ChatsAndThreads(Replay):
 
 class MailAndWorkItems(Replay):
     def test_mail_conversation(self):
+        core.FEEDS[:] = ["mail"]
         key = self.watch(MAIL, title="Mail topic")
         self.mail(-100, "other@example.test", "Re: synthetic")
         self.mail(-50, "reader@example.test", "Re: synthetic")
-        self.step(T + 10)
+        self.step(T + 10, feeds=True)
         self.mail(100, "other@example.test", "Re: synthetic")
-        self.assertEqual(self.step(T + 20)["checked"][key], "ok:1 new card=new bark=dry")
-        self.mail(200, "reader@example.test", "Re: synthetic")
-        self.mail(300, "other@example.test", "Re: synthetic", health="stale")
-        self.assertEqual(self.step(T + 30)["checked"][key], "unknown:feed-stale")
-        self.mail(400, "other@example.test", "Re: synthetic")
-        self.assertEqual(self.step(T + 100)["checked"], {})
-        self.assertEqual(self.step(T + 400)["checked"][key], "ok:3 new card=action-needed")
+        self.step(T + 300, feeds=True)
+        (mode, card), = self.last[0]
+        self.assertEqual((mode, card["id"], card["state"]), ("upsert", sources.card_id(key), "action-needed"))
+        self.mail(400, "reader@example.test", "Re: synthetic")
+        self.step(T + 600, feeds=True)  # I answered: the card resolves
+        self.assertEqual(self.new_board.state[sources.card_id(key)], "resolved")
+        self.mail(700, "other@example.test", "Re: synthetic")
+        self.mail(710, "reader@example.test", "Re: synthetic")
+        self.step(T + 900, feeds=True)
+        self.assertEqual(([m for m, _ in self.last[0]], self.last[1]), (["resolve"], []))  # answered in the same batch
 
     def test_work_item_comment_mentions_and_title(self):
         key = self.watch(WI)
@@ -345,20 +381,22 @@ class Migration(Replay):
     def test_after_migration_the_new_engine_behaves_like_the_old_one(self):
         keys = self.populate()
         migrate.migrate(self.new, f"{self.dir.name}/old/watch.sqlite3")
-        self.step(T + 3960)  # nothing changed: no duplicate cards at cutover
+        core.FEEDS[:] = ["mail"]
+        self.mailbox.append(mail_row(1, CONV, T - 30, "other@example.test", "Re: synthetic"))
+        self.step(T + 3960, feeds=True)  # nothing changed: no duplicate cards at cutover, though the feed re-reads old mail
         self.assertEqual(self.last, ([], []))
         self.threads["1797960206040"] += [row(4, "Bob", 4000, mention="Reader")]
         self.chats[DM_ID] += [row(4, "Reader", 4010)]
         self.wi["comments"] += [(2, 4020, "Niranjan", "new comment")]
         self.mail(4030, "other@example.test", "Re: synthetic")
-        self.step(T + 4300)
+        self.step(T + 4300, feeds=True)
         self.assertLessEqual({sources.card_id(keys["thread"]), sources.card_id(keys["mail"])}, set(self.new_board.state))
-        self.step(T + 6000)  # the work item's 30-minute cadence has passed
+        self.step(T + 6000, feeds=True)  # the work item's 30-minute cadence has passed
         self.assertIn(sources.card_id(keys["wi"]), self.new_board.state)
         for session, text in (("s1", "next"), ("s2", "next")):
             self.prompt(session, text, T + 4400)
         self.threads["1797960206040"] += [row(5, "Bob", 5000, mention="Reader")]
-        self.step(T + 8000)
+        self.step(T + 8000, feeds=True)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from support import (KEY, LINK, SPACE, T, TEAM, WHO, StateCase, core, engine, ev, fake, legacy)
+from inbound import graph
 from inbound.adapters import _teams, teams_chat, teams_thread
 from inbound.core import Unknown
 
@@ -90,7 +91,7 @@ class DecisionTest(StateCase):
                "body": {"content": "hi"}}
 
         def card(ref, title):
-            with patch.object(legacy, "call", return_value={"messages": [row]}):
+            with patch.object(graph, "call", return_value={"messages": [row]}):
                 events = teams_chat.read(ref, core.Ctx(*WHO, None, title or "")).events
             result = {"others": events, "new": events, "reason": "reply"}
             return engine.card({"key": ref["key"], "title": title, "url": ref["url"]}, teams_chat, result,
@@ -114,7 +115,7 @@ class DecisionTest(StateCase):
         self.tick(T + 300, ev(1, "Reader", T - 50))
         before = self.row()
         with patch.dict(core.ADAPTERS, {"teams-thread": teams_thread}), \
-                patch.object(legacy, "call", return_value={"replies": []}):
+                patch.object(graph, "call", return_value={"replies": []}):
             report = engine.tick(now=T + 600, who=WHO)
             self.assertEqual(report["checked"][KEY], "unknown:empty")
             after = self.row()
