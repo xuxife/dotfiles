@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sqlite3
 
+from inbound import core
+
 ADAPTER = {"teams": "teams-thread", "chat": "teams-chat", "mail": "mail", "wi": "ado-wi"}
 
 
@@ -20,11 +22,14 @@ def migrate(db, path, dry=False):
         for r in old.execute("SELECT * FROM sources"):
             ref = {k: r[k] for k in ("key", "team", "space", "root", "url")}
             ok = None if r["pos"] is None else r["ok"] or r["checked"] or r["added"]
+            cadence = getattr(core.adapters().get(ADAPTER[r["kind"]]), "CADENCE", 0)
+            # Keep the old schedule: a failing source waits for its retry, a good one for its interval.
+            due = r["retry"] if r["error"] else (r["checked"] or 0) + cadence
             put("subjects", """INSERT OR IGNORE INTO subjects(key, adapter, ref, url, title, added, baseline, ok, cursor,
                                waiting, activity, checked, error, strikes, next_due, bark)
                                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (r["key"], ADAPTER[r["kind"]], json.dumps(ref), r["url"], r["title"], r["added"], r["since"], ok,
-                 r["pos"], r["waiting"], r["activity"], r["checked"], r["error"], r["strikes"], r["retry"], r["bark"]))
+                 r["pos"], r["waiting"], r["activity"], r["checked"], r["error"], r["strikes"], due, r["bark"]))
         for m in old.execute("SELECT * FROM messages ORDER BY key, pos"):
             put("events", """INSERT OR IGNORE INTO events(subject, id, at, actor, mine, kind, attention, text, links, facts)
                              VALUES (?,?,?,?,?,?,?,?,'[]','{}')""",

@@ -34,7 +34,10 @@ def ev(id, author, at, mention=False, key=KEY):
 
 def fake(name, read=None, lane="teams", cadence=300, **extra):
     """An adapter module as a namespace; read(ref, ctx) -> Batch."""
-    return SimpleNamespace(NAME=name, LANE=lane, CADENCE=cadence, LABEL=extra.pop("LABEL", "Teams 帖子"), read=read, **extra)
+    module = SimpleNamespace(NAME=name, LANE=lane, CADENCE=cadence, LABEL=extra.pop("LABEL", "Teams 帖子"), **extra)
+    if read:
+        module.read = read
+    return module
 
 
 class StateCase(unittest.TestCase):

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from support import (KEY, LINK, SPACE, T, TEAM, WHO, StateCase, core, engine, ev, fake, legacy)
 from inbound.adapters import _teams, teams_chat, teams_thread
-from inbound.core import Batch, Unknown
+from inbound.core import Unknown
 
 
 class ParseTest(unittest.TestCase):
