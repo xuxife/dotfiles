@@ -1,7 +1,7 @@
 ---
 keywords: [monitor, watch, poll, wait, long-running, notify on completion, babysit, defer_check, delay task, deferred check, send later, 定时复查, 延后检查, 延迟任务, 到点再查]
 last_verified: 2026-12-30
-sources: [~/hub/docs/inbound.md stage 5, ~/hub/state/journal.md 2026-12-30]
+sources: [~/hub/docs/inbound.md Commitments, ~/hub/state/journal.md 2026-12-30]
 freshness_days: 120
 ---
 
@@ -17,9 +17,9 @@ The pain it aimed at is still real. Attached async monitoring (next section)
 works only while the session stays alive, and sessions are short-lived: they are
 stopped, cancelled, archived, or lost with the host. A wait that must outlive
 the chat needs a durable record, an executor that is not a session, and a
-channel that reaches the user without one. The design is stage 5 ("state
-watches": PR, build and date sources inside source-watch; Hub Inbox card plus
-Bark; the follow-up is a new session started from the card) in
+channel that reaches the user without one. The design is "Commitments" (PR,
+build and date subjects inside the one inbound source system; Hub Inbox card
+plus Bark; the follow-up is a new session started from the card) in
 `~/hub/docs/inbound.md`. Until it ships, choose by how long the wait is:
 
 - The session will stay and the wait is short: use the attached script below.
