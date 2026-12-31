@@ -89,3 +89,9 @@ read is unknown, not quiet: the source keeps its state, backs off 5 to 60
 minutes, and shows the error in `source-watch status`. The step's result is the
 `watch` key of the refresh report and never changes the exit code. A source
 expires after 14 days with no new message and no prompt in any bound chat.
+
+Stage 1 of the Inbound design (`hub/docs/inbound.md`) adds `home/.local/lib/inbound/`
+(CLI `inbound`) beside source-watch. It is not wired into `feed.py` or the hooks yet and
+keeps its own store (`INBOUND_STATE`, a directory holding `inbound.sqlite3`; `INBOUND_BARK`,
+`INBOUND_BOARD`, `INBOUND=off`). `inbound migrate --from <watch.sqlite3> [--dry-run]` imports
+an old source-watch DB and is idempotent. Stage 2 cuts the feed over and deletes source-watch.
